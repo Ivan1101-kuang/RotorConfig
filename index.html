@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>旋翼智配 RotorConfig｜穿越機配置檢查與性能估算</title>
+    <meta name="description" content="自組穿越機配置檢查。調整機架、馬達、電調與電池，在 3D 預覽配置並查看推重比、續航與壓降估算。">
+    <meta name="theme-color" content="#0b0b0e">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0b0e'/%3E%3Cpath d='M8 8l16 16M24 8L8 24' stroke='%235b7fff' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="src/site.css">
+</head>
+<body>
+
+<header>
+    <h1>旋翼智配 RotorConfig</h1><span class="tagline">穿越機配置檢查與性能估算</span>
+    <div class="end"><span class="save-state" id="saveStatus" role="status">自動儲存</span><button type="button" class="btn" onclick="openLibrary()">配置管理與比較</button></div>
+    <nav class="tabs" aria-label="頁面區段"><button type="button" data-panel="viewer" onclick="showMobilePanel('viewer')">3D 預覽</button><button type="button" data-panel="config" onclick="showMobilePanel('config')">配置</button><button type="button" data-panel="results" onclick="showMobilePanel('results')">分析</button></nav>
+</header>
+
+<main data-mobile-panel="viewer">
+    <!-- ===== CONFIG ===== -->
+    <section id="config" class="panel" aria-labelledby="configTitle">
+        <div class="row"><h2 id="configTitle">選擇機型</h2><span class="muted" id="presetStatus"></span><button id="resetPreset" class="link" type="button" hidden onclick="applyPreset(selectedPreset)">恢復預設</button></div>
+        <div class="preset-cards" role="radiogroup" aria-labelledby="configTitle">
+            <button type="button" class="preset-card" data-preset-card="freestyle4s" role="radio" aria-checked="false" onclick="applyPreset('freestyle4s')"><b>5" Freestyle</b><span class="pc-spec"></span></button>
+            <button type="button" class="preset-card" data-preset-card="race6s" role="radio" aria-checked="false" onclick="applyPreset('race6s')"><b>5" Race</b><span class="pc-spec"></span></button>
+            <button type="button" class="preset-card" data-preset-card="cine7s" role="radio" aria-checked="false" onclick="applyPreset('cine7s')"><b>7" Long Range</b><span class="pc-spec"></span></button>
+            <button type="button" class="preset-card" data-preset-card="tiny35" role="radio" aria-checked="false" onclick="applyPreset('tiny35')"><b>3.5" Tiny</b><span class="pc-spec"></span></button>
+        </div>
+        <h2 class="settings-title">調整配置</h2>
+        <div class="settings">
+            <details class="acc" id="secFrame" open>
+                <summary><b>機架與電池串數</b><em id="badgeFrame" hidden></em><span id="sumFrame"></span></summary>
+                <div class="fields">
+                    <div class="two">
+                        <div>
+                            <label class="field-label" for="sizeType">機架尺寸</label>
+                            <select id="sizeType" onchange="resetArmLength(this.value); updateSimulation(); repaintAllSliders()">
+                                <option value="3.5">3.5 吋</option>
+                                <option value="5" selected>5 吋</option>
+                                <option value="7">7 吋</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="field-label" for="batS">電池串數</label>
+                            <select id="batS" onchange="updateSimulation()">
+                                <option value="4">4S（14.8V）</option>
+                                <option value="6" selected>6S（22.2V）</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="freestyleArm" class="field" hidden>
+                        <div class="field-row"><label class="field-label" for="armValue">機臂長度</label><span class="num"><input type="number" id="armValue" min="60" max="180" step="1" value="110" oninput="editArmLength(this)"><i>mm</i></span></div>
+                        <input type="range" id="armLength" min="60" max="180" value="110" step="1" aria-label="機臂長度，機身中心至馬達" oninput="setEl('armValue', this.value); scheduleSimulation()">
+                        <p id="propClearance" class="help"></p>
+                        <details class="more"><summary>槳盤俯視圖與機身間距</summary>
+                            <svg id="propPlan" class="prop-plan" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
+                            <p class="help" id="frameDimensions"></p>
+                            <p class="help" id="bodyClearance"></p>
+                        </details>
+                    </div>
+                </div>
+            </details>
+            <details class="acc" id="secProp">
+                <summary><b>螺旋槳</b><em id="badgeProp" hidden></em><span id="sumProp"></span></summary>
+                <div class="fields">
+                    <div class="two">
+                        <div>
+                            <label class="field-label" for="propDiameter">直徑</label>
+                            <select id="propDiameter" aria-describedby="propGeometryHint" onchange="updateSimulation()">
+                                <option value="auto" selected>自動（依機架）</option>
+                                <option value="3">3 吋</option><option value="3.5">3.5 吋</option><option value="4">4 吋</option>
+                                <option value="5">5 吋</option><option value="5.5">5.5 吋</option><option value="6">6 吋</option>
+                                <option value="7">7 吋</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="field-label" for="propPitch">螺距</label>
+                            <select id="propPitch" onchange="updateSimulation()">
+                                <option value="3.0">3.0"</option>
+                                <option value="4.0" selected>4.0"</option>
+                                <option value="4.5">4.5"</option>
+                                <option value="5.0">5.0"</option>
+                                <option value="5.1">5.1"</option>
+                                <option value="6.0">6.0"</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="field-row"><span class="field-label" id="bladeLabel">葉片數</span>
+                        <div class="seg" role="group" aria-labelledby="bladeLabel">
+                            <button type="button" id="blade2" aria-pressed="true" onclick="selectBlade(2)">2 葉</button>
+                            <button type="button" id="blade3" aria-pressed="false" onclick="selectBlade(3)">3 葉</button>
+                            <button type="button" id="blade4" aria-pressed="false" onclick="selectBlade(4)">4 葉</button>
+                        </div>
+                    </div>
+                    <p id="propRecommend" class="help"></p>
+                    <p class="help" id="propGeometryHint"></p>
+                    <p class="help">槳標示如 5148：前兩位是直徑（吋），後兩位是螺距 ×10。高螺距需要更大扭矩，要搭配較低 KV 馬達。</p>
+                </div>
+            </details>
+            <details class="acc" id="secMotor">
+                <summary><b>馬達</b><em id="badgeMotor" hidden></em><span id="sumMotor"></span></summary>
+                <div class="fields">
+                    <div>
+                        <button type="button" class="lib-toggle" id="motorLibBtn" aria-expanded="false" aria-controls="motorList" onclick="showMotorDB()">從常見馬達挑選</button>
+                        <div id="motorList" role="list"></div>
+                    </div>
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="customKV">KV 值</label><span class="num"><input type="number" id="customKV" min="100" max="6000" step="50" value="1800" oninput="syncVal('kvSlider',this.value)"></span></div>
+                        <input type="range" id="kvSlider" min="100" max="6000" step="50" value="1800" aria-label="KV 值" oninput="syncVal('customKV',this.value)">
+                        <p id="kvHint" class="help" role="status">計算中</p>
+                    </div>
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="motorAmps">單顆電流上限</label><span class="num"><input type="number" id="motorAmps" min="1" max="100" step="1" value="40" oninput="syncVal('motorAmpsSlider',this.value)"><i>A</i></span></div>
+                        <input type="range" id="motorAmpsSlider" min="1" max="100" step="1" value="40" aria-label="單顆電流上限" oninput="syncVal('motorAmps',this.value)">
+                    </div>
+                    <p class="help">KV 是每伏特輸入的每分鐘轉速。高 KV 配高電壓時轉速極高，要配小螺距槳。</p>
+                </div>
+            </details>
+            <details class="acc" id="secEsc">
+                <summary><b>電調與飛控</b><em id="badgeEsc" hidden></em><span id="sumEsc"></span></summary>
+                <div class="fields">
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="escAmps">電調額定電流</label><span class="num"><input type="number" id="escAmps" min="10" max="150" step="5" value="50" oninput="syncVal('escSlider',this.value)"><i>A</i></span></div>
+                        <input type="range" id="escSlider" min="10" max="150" step="5" value="50" aria-label="電調額定電流" oninput="syncVal('escAmps',this.value)">
+                    </div>
+                    <div>
+                        <label class="field-label" for="fcMaxS">飛控最高支援電壓</label>
+                        <select id="fcMaxS" onchange="updateSimulation()">
+                            <option value="3">最高 3S</option>
+                            <option value="4">最高 4S</option>
+                            <option value="6" selected>最高 6S</option>
+                            <option value="8">最高 8S</option>
+                        </select>
+                    </div>
+                    <p class="help">電調要承受馬達峰值電流，建議選馬達最大電流的 1.2 倍以上。飛控有最高電壓限制，接入超規格電池會立即燒毀。</p>
+                </div>
+            </details>
+            <details class="acc" id="secBat">
+                <summary><b>電池</b><em id="badgeBat" hidden></em><span id="sumBat"></span></summary>
+                <div class="fields">
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="batCapacity">容量</label><span class="num"><input type="number" id="batCapacity" min="300" max="5000" step="50" value="1300" oninput="syncVal('capSlider',this.value)"><i>mAh</i></span></div>
+                        <input type="range" id="capSlider" min="300" max="5000" step="50" value="1300" aria-label="容量" oninput="syncVal('batCapacity',this.value)">
+                    </div>
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="batC">放電倍率</label><span class="num"><input type="number" id="batC" min="10" max="250" step="10" value="100" oninput="syncVal('cSlider',this.value)"><i>C</i></span></div>
+                        <input type="range" id="cSlider" min="10" max="250" step="10" value="100" aria-label="放電倍率" oninput="syncVal('batC',this.value)">
+                    </div>
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="batRi">單芯內阻</label><span class="num"><input type="number" id="batRi" min="1" max="30" step="1" value="5" oninput="syncVal('riSlider',this.value)"><i>mΩ</i></span></div>
+                        <input type="range" id="riSlider" min="1" max="30" step="1" value="5" aria-label="單芯內阻" oninput="syncVal('batRi',this.value)">
+                    </div>
+                    <p class="help">最大放電電流 = 容量（Ah）× C 數，例如 1300mAh 100C = 130A。內阻越高，大油門時壓降越嚴重。</p>
+                </div>
+            </details>
+            <details class="acc" id="secWeight">
+                <summary><b>效率與重量</b><em id="badgeWeight" hidden></em><span id="sumWeight"></span></summary>
+                <div class="fields">
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="motorEff">推力效率</label><span class="num"><input type="number" id="motorEff" min="2.0" max="6.0" step="0.1" value="4.0" oninput="syncVal('effSlider',this.value)"><i>g/W</i></span></div>
+                        <input type="range" id="effSlider" min="2.0" max="6.0" step="0.1" value="4.0" aria-label="推力效率" oninput="syncVal('motorEff',this.value)">
+                    </div>
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="droneWeight">全機重量</label><span class="num"><input type="number" id="droneWeight" min="100" max="3000" step="10" value="650" oninput="syncVal('weightSlider',this.value)"><i>g</i></span></div>
+                        <input type="range" id="weightSlider" min="100" max="3000" step="10" value="650" aria-label="全機重量" oninput="syncVal('droneWeight',this.value)">
+                    </div>
+                </div>
+            </details>
+        </div>
+    </section>
+
+    <!-- ===== CENTER ===== -->
+    <div class="center-wrap">
+        <section id="viewer" aria-label="3D 機體模擬">
+            <div class="viewer-state" id="viewerState"><div><b>正在準備 3D</b>可先調整配置與查看分析。</div></div>
+            <div class="viewer-tools">
+                <div class="seg" role="group" aria-label="3D 視角">
+                    <button type="button" data-view="showcase" aria-pressed="true" onclick="setViewerMode('showcase')" disabled>展示</button>
+                    <button type="button" data-view="top" aria-pressed="false" onclick="setViewerMode('top')" disabled>俯視</button>
+                    <button type="button" data-view="side" aria-pressed="false" onclick="setViewerMode('side')" disabled>側視</button>
+                </div>
+                <select id="viewerQuality" aria-label="3D 畫質" onchange="changeViewerQuality()" disabled>
+                    <option value="low">省電</option><option value="standard" selected>標準</option><option value="high">高畫質</option>
+                </select>
+            </div>
+            <div class="viewer-selection" id="viewerSelection" role="status"></div>
+            <div class="viewer-hint" id="hudHint">拖曳旋轉，捲動縮放</div>
+
+            <div class="ratio" id="hero">
+                <div class="ratio-top"><div class="ratio-num" id="heroNum">—</div><div><b>估算推重比</b><div class="muted" id="heroSub">計算中</div></div></div>
+                <!-- Where this ratio sits against the usual bands, so the number means something -->
+                <div class="scale" aria-hidden="true">
+                    <span data-band="bad">不足 &lt;2</span><span data-band="warn">巡航 2–4</span><span data-band="ok">自由式 4–9</span><span data-band="hot">競速 &gt;9</span>
+                    <i id="hsMarker"></i>
+                </div>
+            </div>
+
+            <!-- Crash narrative HUD (top center) -->
+            <div class="crash-hud" id="crashHud" aria-live="assertive">
+                <span class="crash-tag" id="crashTag">風險示意</span>
+                <span class="crash-timer"><small>T+</small><span id="crashTimer">0.0s</span></span>
+                <span class="crash-caption" id="crashCaption">正在偵測故障…</span>
+            </div>
+
+            <!-- Replay chip (after autopsy) -->
+            <button type="button" class="btn replay-chip" id="replayChip" onclick="replayCrash()">重播風險示意</button>
+
+            <!-- Autopsy card (shown at the end of the sequence) -->
+            <div class="autopsy" id="autopsy" role="dialog" aria-labelledby="autopsyTitle" aria-modal="false">
+                <div class="autopsy-card">
+                    <h2 id="autopsyTitle">—</h2>
+                    <p class="autopsy-sub" id="autopsySub">—</p>
+                    <ol class="autopsy-timeline" id="autopsyTimeline"></ol>
+                    <h3>怎麼修</h3>
+                    <p id="autopsyFix">—</p>
+                    <div class="actions">
+                        <button type="button" class="btn primary" onclick="closeAutopsy()">修這個配置</button>
+                        <button type="button" class="btn" onclick="replayCrash()">重看一次</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="time" aria-labelledby="timeTitle">
+            <h2 id="timeTitle">續航估算</h2>
+            <div><span>高負載 55%</span><output id="ftAggressive">—</output></div>
+            <div><span>中負載 35%</span><output id="ftNormal">—</output></div>
+            <div><span>低負載 22%</span><output id="ftCruise">—</output></div>
+        </section>
+        <button type="button" class="btn library-open" onclick="openLibrary()">配置管理與比較</button>
+    </div>
+
+    <!-- ===== RESULTS ===== -->
+    <aside id="results" class="panel" aria-label="檢查結果與性能估算">
+        <h2 class="verdict" id="gradeText" role="status">計算中</h2>
+        <p class="muted" id="gradeSub"></p>
+        <button type="button" class="btn" id="riskDemo" hidden onclick="showMobilePanel('viewer'); startCrashSequence(riskDemoKey)">播放故障風險示意</button>
+        <ul class="issues" id="diagList" onclick="handleIssueAction(event)"></ul>
+        <div class="estimates">
+            <details class="acc" id="passed">
+                <summary><b class="ok" id="passCount">0 項通過</b></summary>
+                <ul class="pass-list" id="passList"></ul>
+            </details>
+            <div class="performance">
+                <div class="row"><h2>性能估算</h2><select id="loadPercent" aria-label="估算工況，單顆電流比例" onchange="updateSimulation()">
+                    <option value="100">100% 滿載</option><option value="55">55% 高負載</option>
+                    <option value="35">35% 中負載</option><option value="22">22% 低負載</option>
+                </select></div>
+                <dl class="data">
+                    <div><dt>推力總量</dt><dd id="mThrust">—</dd></div>
+                    <div><dt>單顆功率</dt><dd id="mPower">—</dd></div>
+                    <div id="sRpm"><dt>理論空載轉速</dt><dd id="mRpm">—</dd></div>
+                    <div><dt>工況電壓</dt><dd id="mVolt">—</dd></div>
+                </dl>
+            </div>
+            <details class="acc">
+                <summary><b>規則評分</b><span><span id="scoreVal">—</span> / 100</span></summary>
+                <div class="fields">
+                    <p class="help">評分依轉速、電流、電壓、壓降和推重比規則。槳盤干涉另列於配置檢查。</p>
+                    <div><div class="row"><span>電壓壓降</span><b id="sagVal">—</b></div><div class="gauge"><div id="sagBarFill"></div></div><p class="help" id="sagNote"></p></div>
+                    <div><div class="row"><span>爬升潛力</span><b id="altVal">—</b></div><div class="gauge"><div id="altBarFill"></div></div><p class="help" id="altInfo"></p></div>
+                </div>
+            </details>
+            <details class="acc">
+                <summary><b>算式與假設</b></summary>
+                <div class="fields">
+                    <dl class="facts" id="thrustCalcDisplay"></dl>
+                    <p class="help" id="loadAssumption"></p>
+                    <p class="help" id="propEstimateNote"></p>
+                </div>
+            </details>
+            <details class="acc">
+                <summary><b>實測參照</b></summary>
+                <div class="fields">
+                    <div><label class="field-label" for="benchChoice">EMAX ECO II 2306 滿油門台架樣本</label>
+                    <select id="benchChoice">
+                        <option value="2400">2400KV · HQ 5.5×4 三葉</option>
+                        <option value="1700">1700KV · HQ 5.5×4 三葉</option>
+                        <option value="1900">1900KV · DALPROP 5050 三葉</option>
+                    </select></div>
+                    <button type="button" class="btn" onclick="applyBenchReference()">套用台架參照配置</button>
+                    <p class="help" id="benchStatus"></p>
+                    <p><a class="link" href="https://shop.emax-usa.com/products/eco-ii-2306-brushless-motor-1700kv-1900kv-2400kv" target="_blank" rel="noopener">EMAX 原廠負載測試資料</a></p>
+                </div>
+            </details>
+            <details id="performancePanel" class="acc" ontoggle="showPerformanceReadings()">
+                <summary><b>本次效能紀錄</b></summary>
+                <div class="fields">
+                    <dl class="facts">
+                        <dt>首筆分析可用</dt><dd id="perfAnalysis">—</dd>
+                        <dt>首個 3D 畫面</dt><dd id="perfFirstModel">—</dd>
+                        <dt>最近一次模型載入</dt><dd id="perfSwitch">—</dd>
+                        <dt>目前模型資產</dt><dd id="perfAsset">—</dd>
+                        <dt>目前渲染幀率</dt><dd id="perfFps">—</dd>
+                        <dt>幾何／貼圖數</dt><dd id="perfResources">—</dd>
+                        <dt>拖曳時幀率</dt><dd id="perfDrag">—</dd>
+                        <dt>切換後資源變化</dt><dd id="perfDelta">—</dd>
+                        <dt>最近五次載入</dt><dd id="perfHistory">—</dd>
+                    </dl>
+                    <p class="help" id="perfStatus">幾何與貼圖是資源件數。</p>
+                </div>
+            </details>
+        </div>
+    </aside>
+</main>
+
+<!-- Phone summary: the key results stay on screen while settings change -->
+<button type="button" class="bar" aria-label="查看檢查結果" aria-describedby="barFacts" onclick="showMobilePanel('results')">
+    <span id="barFacts"><span><small>推重比</small><b id="barRatio">—</b></span><span><small>中負載續航</small><b id="barTime">—</b></span><span><small>檢查結果</small><b id="barCheck">—</b></span></span>
+</button>
+
+<dialog id="buildLibrary" aria-labelledby="libraryTitle" onclick="if (event.target === this) this.close()">
+    <div class="dialog-body">
+        <div class="row"><h2 id="libraryTitle">配置管理與比較</h2><button type="button" class="btn" onclick="$('buildLibrary').close()">關閉</button></div>
+        <div>
+            <label class="field-label" for="buildName">新配置名稱</label>
+            <input type="text" id="buildName" maxlength="60" placeholder="例如：Freestyle 長機臂">
+            <div class="actions"><button type="button" class="btn primary" onclick="saveNamedBuild()">儲存為新配置</button><button type="button" class="btn" id="undoBuild" onclick="undoConfig()" disabled>復原上次套用</button></div>
+        </div>
+        <div>
+            <label class="field-label" for="savedBuild">已儲存配置</label>
+            <select id="savedBuild" onchange="renderBuildComparison(); updateCompareOverlay()"><option value="">選擇配置</option></select>
+            <div class="actions"><button type="button" class="btn" id="loadBuild" onclick="loadNamedBuild()" disabled>載入</button><button type="button" class="btn" onclick="exportBuild()">匯出目前配置</button><button type="button" class="btn" onclick="$('importBuild').click()">匯入 JSON</button></div>
+            <input id="importBuild" type="file" accept=".json,application/json" onchange="importBuildFile(this)" hidden>
+            <label class="check"><input id="compareOverlay" type="checkbox" onchange="updateCompareOverlay()" disabled> 在俯視圖疊上已儲存的同機型槳盤（黃虛線）</label>
+        </div>
+        <p id="libraryStatus" class="help" role="status"></p>
+        <p id="lastChange" class="help" hidden></p>
+        <table id="buildComparison" class="build-compare" hidden><caption>已儲存配置與目前配置</caption><thead><tr><th scope="col">項目</th><th scope="col" id="comparisonName">已儲存</th><th scope="col">目前</th></tr></thead><tbody id="comparisonRows"></tbody></table>
+        <div class="examples"><span class="field-label">示例：如何檢查槳盤</span><div class="actions"><button type="button" class="btn" onclick="applyClearanceExample(true)">載入干涉示例</button><button type="button" class="btn" onclick="applyClearanceExample(false)">載入有間距示例</button></div></div>
+    </div>
+</dialog>
+
+<script src="src/calculations.js"></script>
+<script src="src/app.js"></script>
+</body>
+</html>
