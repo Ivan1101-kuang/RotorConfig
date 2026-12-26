@@ -9,7 +9,7 @@ function propDiskDimensions(armMm, propInches, side = 85, front = 69.8) {
     return { armMm, propRadius: propInches / 2, x, z, contactDiameter, clearanceMm };
 }
 
-function estimateLoad({ nominalVoltage, resistance, motorRating, ratio, efficiency, batteryAh }) {
+function estimateLoad({ nominalVoltage, resistance, motorRating, ratio, efficiency }) {
     const motorCurrent = motorRating * ratio;
     const current = motorCurrent * 4;
     const predictedDrop = resistance * current;
@@ -17,9 +17,44 @@ function estimateLoad({ nominalVoltage, resistance, motorRating, ratio, efficien
     const drop = Math.min(predictedDrop, nominalVoltage);
     const voltage = nominalVoltage - drop;
     const power = voltage * motorCurrent;
-    return { current, motorCurrent, inRange, drop, voltage, power, thrust: power * efficiency,
-        minutes: inRange ? batteryAh / current * 60 : null };
+    return { current, motorCurrent, inRange, drop, voltage, power, thrust: power * efficiency };
 }
+
+// Flight time. Level flight needs power set by weight and rotor area (momentum theory), whatever
+// the motor could draw at most; only hard flying is taken as a share of the published peak.
+// These are the estimator's assumptions, not measurements.
+const FLIGHT = {
+    airDensity: 1.225,   // kg/m³, sea level
+    efficiency: 0.4,     // battery to air: propeller, motor and ESC together
+    electronics: 8,      // W for flight controller, camera, video and receiver
+    usable: 0.8,         // share of the pack used before landing
+    cruise: 1.2,         // × hover power
+    normal: 2.5,
+    hardShare: 0.3       // average share of peak current when racing or hard freestyling
+};
+
+function estimateEndurance(config) {
+    const { nominalVoltage, resistance, motorRating, efficiency, batteryAh } = readLoadInputs(config);
+    const diameter = Number(config.propDiameter === 'auto' ? config.sizeType : config.propDiameter) * 0.0254;
+    const force = Number(config.droneWeight) / 1000 * 9.81, area = Math.PI * diameter * diameter;   // four disks
+    const hoverPower = Math.sqrt(force ** 3 / (2 * FLIGHT.airDensity * area)) / FLIGHT.efficiency;
+    const peak = motorRating * 4;
+    // Without thrust to lift the craft at full load there is no flight to time.
+    const full = estimateLoad({ nominalVoltage, resistance, motorRating, ratio: 1, efficiency });
+    const flies = full.thrust * 4 > Number(config.droneWeight);
+    const timed = current => flies && current > 0 && current <= peak
+        ? { current, minutes: batteryAh * FLIGHT.usable / current * 60 } : { current: null, minutes: null };
+    // The pack sags under load, so solve power = (V - R·I)·I for the current.
+    const drawing = power => {
+        const root = nominalVoltage ** 2 - 4 * resistance * power;
+        return root < 0 ? NaN : 2 * power / (nominalVoltage + Math.sqrt(root));
+    };
+    const cruise = timed(drawing(hoverPower * FLIGHT.cruise + FLIGHT.electronics));
+    const normal = timed(drawing(hoverPower * FLIGHT.normal + FLIGHT.electronics));
+    const hard = timed(Math.max(peak * FLIGHT.hardShare, normal.current ?? peak));
+    return { hoverPower, cruise, normal, hard };
+}
+const flightMinutes = ({ minutes }) => minutes === null ? '—' : `${minutes.toFixed(1)} 分`;
 
 function readLoadInputs(config) {
     const cells = Number(config.batS);

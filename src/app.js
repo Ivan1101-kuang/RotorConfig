@@ -1,9 +1,11 @@
 // ===== PRESETS =====
+// Each preset starts with a real motor from src/motors.js, named by its kv and mA pair:
+// T-Motor F60 Pro V, T-Motor F40 Pro IV, T-Motor F90 and EMAX ECO II 2004, in this order.
 const PRESETS = {
-    race6s:      { model:'procedural:race5', diameter:'5', blades:3, use:'競速', size:'5',   batS:'6', prop:'4.5', kv:1750, mA:45, esc:60, cap:1800, c:120, ri:4,  eff:4.5, w:600,  fc:'6' },
-    freestyle4s: { model:'procedural:freestyle5', diameter:'5', blades:3, use:'全能', size:'5',   batS:'4', prop:'4.0', kv:2400, mA:35, esc:45, cap:1700, c:100, ri:5,  eff:4.0, w:680,  fc:'4' },
-    cine7s:      { model:'procedural:longrange7', diameter:'7', blades:2, use:'巡航', size:'7',   batS:'6', prop:'4.0', kv:1200, mA:30, esc:40, cap:3000, c:60,  ri:5,  eff:5.0, w:1100, fc:'6' },
-    tiny35:      { model:'procedural:tiny35', diameter:'3.5', blades:3, use:'室內', size:'3.5', batS:'4', prop:'3.0', kv:2600, mA:20, esc:30, cap:850,  c:150, ri:6,  eff:3.5, w:280,  fc:'4' },
+    race6s:      { model:'procedural:race5', diameter:'5', blades:3, use:'競速', size:'5',   batS:'6', prop:'4.5', kv:1750, mA:40.5, esc:60, cap:1800, c:120, ri:4,  eff:4.5, w:600,  fc:'6' },
+    freestyle4s: { model:'procedural:freestyle5', diameter:'5', blades:3, use:'全能', size:'5',   batS:'4', prop:'4.0', kv:2400, mA:42.9, esc:55, cap:1700, c:130, ri:4,  eff:4.0, w:680,  fc:'4' },
+    cine7s:      { model:'procedural:longrange7', diameter:'7', blades:2, use:'巡航', size:'7',   batS:'6', prop:'4.0', kv:1300, mA:45.1, esc:55, cap:3000, c:80,  ri:4,  eff:5.0, w:1100, fc:'6' },
+    tiny35:      { model:'procedural:tiny35', diameter:'3.5', blades:3, use:'室內', size:'3.5', batS:'4', prop:'3.0', kv:2400, mA:25, esc:30, cap:850,  c:150, ri:6,  eff:3.5, w:280,  fc:'4' },
 };
 
 const $ = id => document.getElementById(id);
@@ -17,8 +19,8 @@ const resetArmLength = size => {
 let selectedPreset = null;
 
 function renderPresetSpecs() {
-    for (const [key, { batS, use }] of Object.entries(PRESETS)) {
-        document.querySelector(`[data-preset-card="${key}"] .pc-spec`).textContent = `${batS}S，${use}`;
+    for (const [key, { batS, kv }] of Object.entries(PRESETS)) {
+        document.querySelector(`[data-preset-card="${key}"] .pc-spec`).textContent = `${batS}S · ${kv} KV`;
     }
 }
 
@@ -36,7 +38,7 @@ function updatePresetStatus() {
     const custom = !preset || selectedBench !== null || bladeCount !== preset.blades || Object.entries(presetFields(preset))
         .some(([id, value]) => $(id).value === '' || Number($(id).value) !== Number(value));
     const canReset = Boolean(preset) && custom;
-    $('presetStatus').textContent = canReset ? '' : custom ? '已自訂' : '已套用預設';
+    $('presetStatus').textContent = custom ? '已自訂' : preset?.use || '';
     $('resetPreset').hidden = !canReset;
 }
 
@@ -180,10 +182,11 @@ function rememberCurrentConfig(next) {
     if (!previous) return;
     if (next && JSON.stringify(previous) === JSON.stringify(normalizeConfig({ ...next, version: CONFIG_VERSION }, true))) return;
     undoBuildSnapshot = previous;
-    $('undoBuild').disabled = false;
+    $('quickUndo').disabled = $('undoBuild').disabled = false;
 }
 
 function applyConfig(config, { recordUndo = false, refresh = true } = {}) {
+    clearanceBefore = null;
     if (recordUndo) rememberCurrentConfig(config);
     for (const id of SAVE_FIELDS) {
         setEl(id, config[id]);
@@ -214,7 +217,7 @@ function undoConfig() {
     if (!undoBuildSnapshot) return;
     const previous = undoBuildSnapshot;
     undoBuildSnapshot = null;
-    $('undoBuild').disabled = true;
+    $('quickUndo').disabled = $('undoBuild').disabled = true;
     applyConfig(previous);
     $('libraryStatus').textContent = '已復原上次套用前的配置。';
 }
@@ -310,13 +313,14 @@ function loadNamedBuild() {
 }
 
 function currentValidConfig() {
-    if (!$('freestyleArm').hidden && fieldError($('armValue'))) return null;
+    if (currentKit()?.adjustable && fieldError($('armValue'))) return null;
     return normalizeConfig(getConfig(), true);
 }
 
 function comparisonValues(config) {
     const diameter = Number(config.propDiameter === 'auto' ? config.sizeType : config.propDiameter);
     const load = estimateLoad({ ...readLoadInputs(config), ratio: Number(config.loadPercent) / 100 });
+    const flight = estimateEndurance(config);
     const kit = kitOf(PRESETS[config.selectedPreset].model);
     const geometry = kit && kitLayout(kit, Number(config.armLength), diameter);
     return [
@@ -326,7 +330,8 @@ function comparisonValues(config) {
         `${config.loadPercent}% · ${load.current.toFixed(1)} A`,
         load.inRange ? `${(load.power * 4).toFixed(0)} W` : '超出估算範圍',
         load.inRange ? `${(load.thrust * 4 / Number(config.droneWeight)).toFixed(2)}:1` : '超出估算範圍',
-        load.inRange ? `${load.minutes.toFixed(1)} 分` : '超出估算範圍'
+        flightMinutes(flight.cruise),
+        flightMinutes(flight.normal)
     ];
 }
 
@@ -338,7 +343,7 @@ function renderBuildComparison() {
         if (current) {
             const before = comparisonValues(undoBuildSnapshot);
             const after = comparisonValues(current);
-            const labels = ['槳', '機臂', '槳尖間距', '工況電流', '總功率', '推重比', '續航'];
+            const labels = ['槳', '機臂', '槳尖間距', '工況電流', '總功率', '推重比', '巡航續航', '一般飛行續航'];
             const differences = labels.flatMap((label, i) =>
                 before[i] === after[i] ? [] : [`${label} ${before[i]} → ${after[i]}`]);
             changes.textContent = differences.length ? '上次套用前後 · ' + differences.join('／') : '目前與上次套用前的比較數值相同。';
@@ -356,7 +361,7 @@ function renderBuildComparison() {
     $('comparisonName').textContent = build.name;
     const tbody = $('comparisonRows');
     tbody.replaceChildren();
-    ['螺旋槳', '機臂長度', '槳尖間距', '工況總電流', '估算總功率', '估算推重比', '該工況估算續航'].forEach((label, index) => {
+    ['螺旋槳', '機臂長度', '槳尖間距', '工況總電流', '估算總功率', '估算推重比', '平穩巡航續航', '一般飛行續航'].forEach((label, index) => {
         const row = tbody.insertRow();
         const heading = document.createElement('th');
         heading.scope = 'row'; heading.textContent = label;
@@ -408,32 +413,50 @@ async function importBuildFile(input) {
     }
 }
 
-// ===== MOTOR LIBRARY (inline) =====
-const MOTOR_DB = [
-  { cat:'5 吋花飛 · 原廠資料', name:'EMAX ECO II 2306', spec:'2400KV · 44A（4S 峰值）', kv:2400, mA:44, source:'EMAX ECO II 2306 規格表' },
-  { cat:'3.5 吋 微型', name:'EMAX RS1104',    spec:'5250KV · 12A', kv:5250, mA:12 },
-  { cat:'3.5 吋 微型', name:'T-Motor F1404',   spec:'3600KV · 14A', kv:3600, mA:14 },
-  { cat:'5 吋 花飛 4S', name:'EMAX ECO 2306',  spec:'2400KV · 35A', kv:2400, mA:35 },
-  { cat:'5 吋 花飛 4S', name:'BrotherHobby T2 2306', spec:'2450KV · 40A', kv:2450, mA:40 },
-  { cat:'5 吋 花飛 4S', name:'T-Motor F60 Pro IV',   spec:'2400KV · 42A', kv:2400, mA:42 },
-  { cat:'5 吋 競速 6S', name:'T-Motor F40 Pro IV',   spec:'1600KV · 38A', kv:1600, mA:38 },
-  { cat:'5 吋 競速 6S', name:'XING-E Pro 2306',      spec:'1700KV · 43A', kv:1700, mA:43 },
-  { cat:'5 吋 競速 6S', name:'BrotherHobby Returner R6', spec:'1700KV · 45A', kv:1700, mA:45 },
-  { cat:'7 吋 長航',   name:'T-Motor Air40 1300KV',  spec:'1300KV · 30A', kv:1300, mA:30 },
-  { cat:'7 吋 長航',   name:'EMAX ECO II 2807',      spec:'1300KV · 35A', kv:1300, mA:35 },
-  { cat:'7 吋 長航',   name:'T-Motor Navigator MN3508', spec:'380KV · 20A', kv:380, mA:20 },
-];
+// ===== MOTOR LIBRARY =====
+const currentMotor = () => matchedMotor($('customKV').value, $('motorAmps').value);
+const motorTitle = m => `${m.name}，${m.kv}KV`;
+const motorCells = m => m.minS === m.maxS ? `${m.maxS}S` : `${m.minS}–${m.maxS}S`;
+
+// Why a motor does not suit the frame or battery now selected; empty when it does.
+function motorMismatch(m, cells) {
+    const frame = kitOf(PRESETS[selectedPreset]?.model || '')?.mount, notes = [];
+    if (frame && frame !== m.mount) notes.push(`孔距 ${m.mount} mm，機架是 ${frame} mm，鎖不上`);
+    if (cells < m.minS || cells > m.maxS) notes.push(`原廠標示 ${motorCells(m)}，目前用 ${cells}S`);
+    return notes.join('；');
+}
 
 function renderMotorList() {
+    const cells = Number($('batS').value), active = currentMotor();
+    const frame = kitOf(PRESETS[selectedPreset]?.model || '')?.mount;
+    // Groups that suit the current frame, then the current battery, come first.
+    const misfit = m => (frame && frame !== m.mount ? 2 : 0) + (cells < m.minS || cells > m.maxS ? 1 : 0);
+    const rank = cat => Math.min(...MOTOR_DB.filter(m => m.cat === cat).map(misfit));
     let html = '', lastCat = '';
-    MOTOR_DB.forEach((m, i) => {
+    [...MOTOR_DB].sort((a, b) => rank(a.cat) - rank(b.cat)).forEach(m => {
+        const i = MOTOR_DB.indexOf(m);
         if (m.cat !== lastCat) { html += `<div class="motor-cat">${m.cat}</div>`; lastCat = m.cat; }
-        html += `<button class="motor-row" role="listitem" onclick="applyMotor(${i})"><span>${m.name}<span class="ms">${m.spec} · ${m.source || '快速填值'}</span></span><span class="apply">套用</span></button>`;
+        const issue = motorMismatch(m, cells);
+        html += `<div role="listitem"><button type="button" class="motor-row"${m === active ? ' aria-current="true"' : ''} onclick="applyMotor(${i})"><span>${m.name}`
+            + `<span class="ms">${m.kv}KV · 峰值 ${m.mA}A · ${motorCells(m)}</span>${issue ? `<span class="ms issue">${issue}</span>` : ''}</span>`
+            + `<span class="apply">${m === active ? '使用中' : '套用'}</span></button></div>`;
     });
     $('motorList').innerHTML = html;
 }
+function renderMotorChoice() {
+    const m = currentMotor();
+    $('motorLibBtn').textContent = m ? motorTitle(m) : '從真實馬達挑選';
+    $('motorInfo').textContent = m ? `定子 ${m.stator.join(' × ')} mm，外徑 ${m.size[0]} mm，全高 ${m.size[1]} mm${m.weight ? `，${m.weight}` : ''}。`
+        : '目前是通用外觀。選一顆真實馬達，3D 會換成它的尺寸和造型。';
+    $('motorSource').hidden = !m;
+    if (m) $('motorSource').href = m.url;
+    const issue = m ? motorMismatch(m, Number($('batS').value)) : '';
+    $('motorIssue').hidden = !issue;
+    $('motorIssue').textContent = issue && `${issue}。`;
+}
 function showMotorDB(force) {
     const open = typeof force === 'boolean' ? force : !$('motorList').classList.contains('open');
+    if (open) renderMotorList();
     $('motorList').classList.toggle('open', open);
     $('motorLibBtn').setAttribute('aria-expanded', open);
 }
@@ -916,7 +939,7 @@ async function applyViewerQuality() {
 function init3D() {
     const c = $('viewer');
     scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x0a0a0c, 0.022);
+    scene.fog = new THREE.FogExp2(0x302a43, 0.014);
     camera = new THREE.PerspectiveCamera(45, Math.max(1, c.clientWidth) / Math.max(1, c.clientHeight), 0.1, 1000);
     camera.position.set(0, 15, 22);
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -977,35 +1000,12 @@ function init3D() {
         envScene.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
     }
 
-    // Ambient drops hard now that the environment carries the fill light —
-    // otherwise everything flattens out.
-    // A hemisphere fill wraps light around the form, so the light/dark terminator
-    // on the model is a gradient instead of a hard line.
-    // Weight shifted off the directional key and onto wrap-around fill, so the
-    // light/dark terminator on the body is a long gradient instead of a line.
-    // Fill pulled back from dron49: too much wrap-around light flattens the
-    // silhouette, and a defined outline is the point of this rig.
-    scene.add(new THREE.HemisphereLight(0xe6e9ef, 0x2c2824, 0.34));
+    // Neutral fill and a broad, off-axis key keep the carbon weave visible.
+    scene.add(new THREE.HemisphereLight(0xe6edf7, 0x343b46, 0.38));
     scene.add(new THREE.AmbientLight(0xffffff, 0.09));
-
-    // KEY — an actual spotlight hung above the stage, replacing the directional
-    // light. A DirectionalLight has no cone and no distance falloff, so it can
-    // never read as "a lamp overhead": every surface at a given angle gets the
-    // same amount of light regardless of where it is. A SpotLight gives the
-    // cone, the inverse-square falloff and a penumbra, so the top surfaces burn
-    // in while the undersides fall away — which is what makes the outline read.
-    // It also means the drone brightens as it climbs toward the lamp, which
-    // lines up with the altitude-driven hover.
-    // NOTE the 4th argument (distance) must be non-zero. With the default
-    // non-physical light model three.js computes spot falloff as
-    //   pow(1 - dist/cutoffDistance, decay)
-    // and short-circuits to 1.0 when cutoffDistance is 0 — i.e. distance:0 gives
-    // NO attenuation at all and the intensity is applied raw, which blows the
-    // whole model out. 46 puts the drone at ~0.65 attenuation, and because the
-    // drone climbs with thrust it also brightens as it nears the lamp.
-    const spot = new THREE.SpotLight(0xfff4e4, 1.7, 46, Math.PI * 0.17, 0.6, 1.4);
+    const spot = new THREE.SpotLight(0xfff6e8, 1.85, 46, Math.PI * 0.20, 0.75, 1.4);
     keyLight = spot;
-    spot.position.set(2.5, 22, 4);
+    spot.position.set(9, 21, 7);
     spot.target.position.set(0, 2, 0);
     scene.add(spot.target);
     spot.castShadow = true;
@@ -1021,11 +1021,11 @@ function init3D() {
 
     // RIM — from behind and above, grazing the top edges. This is what actually
     // draws the bright outline that separates the body from the background.
-    const rim = new THREE.DirectionalLight(0xd3dcee, 0.5);
-    rim.position.set(-9, 12, -13);
+    const rim = new THREE.DirectionalLight(0xdce8ff, 0.68);
+    rim.position.set(-12, 9, -14);
     scene.add(rim);
     // Warm low kicker so the underside isn't dead black
-    const kick = new THREE.DirectionalLight(0xffd9b0, 0.22);
+    const kick = new THREE.DirectionalLight(0xffead6, 0.18);
     kick.position.set(-4, -8, 6);
     scene.add(kick);
 
@@ -1061,8 +1061,8 @@ function init3D() {
         const gv = document.createElement('canvas');
         gv.width = gv.height = 1024;
         const g3 = gv.getContext('2d');
-        g3.fillStyle = '#23252b'; g3.fillRect(0, 0, 1024, 1024);
-        g3.strokeStyle = 'rgba(176,180,192,0.20)'; g3.lineWidth = 1.5;
+        g3.fillStyle = '#2c3037'; g3.fillRect(0, 0, 1024, 1024);
+        g3.strokeStyle = 'rgba(184,196,214,0.15)'; g3.lineWidth = 1.5;
         const step = 1024 / GRID_CELLS;
         for (let i = 0; i <= GRID_CELLS; i++) {
             const p = Math.round(i * step) + 0.5;
@@ -1079,17 +1079,12 @@ function init3D() {
         const floor = new THREE.Mesh(
             new THREE.CircleGeometry(26, 64),
             new THREE.MeshStandardMaterial({
-                // Floor pulled down to 45%. It is not the drone that was blown out
-                // — the frame actually sits around luminance 50 — it was that the
-                // spotlight pool on the floor sat at almost the same brightness,
-                // so the body had nothing to read against and its surface detail
-                // vanished into the background. Measured drone-vs-floor separation
-                // goes 18 -> 41 at this value, and barely improves past it.
+                // Keep the floor darker than the surrounding graphite backdrop.
                 color: 0x737373, roughness: 0.85, metalness: 0.0,
                 map: gridTex, alphaMap: fadeTex, transparent: true, depthWrite: false
             })
         );
-        floor.material.envMapIntensity = 0.4;
+        floor.material.envMapIntensity = 0.32;
         floor.rotation.x = -Math.PI / 2;
         floor.position.y = -0.5;
         floor.receiveShadow = true;
@@ -1267,7 +1262,8 @@ function paintNode(node, bad) {
 }
 
 function updateDroneColors({ motorDanger, propDanger, escDanger, fcDanger, batDanger }) {
-    motorNodes.forEach(n => paintNode(n, motorDanger || propDanger));
+    // A chosen real motor keeps its own colours; its propeller carries the warning.
+    motorNodes.forEach(n => paintNode(n, (motorDanger || propDanger) && !builtConfig.motor));
     fcNodes   .forEach(n => paintNode(n, escDanger   || fcDanger));
     batNodes  .forEach(n => paintNode(n, batDanger));
     propNodes .forEach(n => paintNode(n, motorDanger || propDanger));
@@ -1397,8 +1393,8 @@ function syncPropellerGeometry(size, layout) {
     propGroups.forEach(group => { droneGroup.remove(group); disposeGroup(group); });
     propNodes = [];
     const create = modelLoaded === 'procedural' ? createKitPropeller : createPropeller;
-    propGroups = rotorMounts.map(({ position, direction, unitsPerInch, shaftRadius, motorScale }) => {
-        const prop = create(bladeCount, diameter * unitsPerInch / 2, pitch * unitsPerInch, direction, shaftRadius, motorScale);
+    propGroups = rotorMounts.map(({ position, direction, unitsPerInch, shaftRadius, motorScale, fit }) => {
+        const prop = create(bladeCount, diameter * unitsPerInch / 2, pitch * unitsPerInch, direction, shaftRadius, motorScale, fit);
         prop.userData.spinDirection = direction;
         prop.position.copy(position);
         prop.traverse(node => { if (node.isMesh) { markOrig(node); propNodes.push(node); } });
@@ -1431,22 +1427,25 @@ function updateRotorOverlay(layout) {
     rotorOverlay.visible = viewerMode === 'top';
     const { propRadius, clearanceMm } = layout || {};
     const diameter = layout ? null : selectedPropDiameter($('sizeType').value);
-    const color = clearanceMm <= 0 ? 0xff726c : 0x98adff;
+    const color = clearanceMm <= 0 ? 0xff737f : clearanceMm < 3 ? 0xffc35b : 0xd2ff38;
     for (const { position, unitsPerInch } of rotorMounts) {
+        const closest = layout?.closest?.some(([x, z]) => Math.hypot(x - position.x, z - position.z) < 0.01);
         const radius = propRadius ?? diameter * unitsPerInch / 2;
         const points = Array.from({ length: 64 }, (_, i) => {
             const angle = i * Math.PI / 32;
             return new THREE.Vector3(position.x + Math.cos(angle) * radius, position.y + 0.12, position.z + Math.sin(angle) * radius);
         });
         const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points),
-            new THREE.LineBasicMaterial({ color, depthTest: false }));
+            new THREE.LineBasicMaterial({ color: closest ? color : 0xbca6dc, depthTest: false }));
         ring.renderOrder = 2;
         rotorOverlay.add(ring);
     }
     const y = rotorMounts[0].position.y + 0.14;
     if (layout) {
-        const gap = new THREE.Line(new THREE.BufferGeometry().setFromPoints(layout.gap.map(([cx, cz]) =>
-            new THREE.Vector3(cx, y, cz))), new THREE.LineBasicMaterial({ color, depthTest: false }));
+        const tips = layout.gap.map(([cx, cz]) => new THREE.Vector3(cx, y, cz));
+        rotorOverlay.userData.measurement = { tips, clearanceMm };
+        const gap = new THREE.Line(new THREE.BufferGeometry().setFromPoints(tips),
+            new THREE.LineBasicMaterial({ color, depthTest: false }));
         gap.renderOrder = 3;
         rotorOverlay.add(gap);
     }
@@ -1547,8 +1546,188 @@ const fixFor = id => FIXES[id === 'propOverlap' && !currentKit()?.adjustable ? '
 
 function handleIssueAction(event) {
     const { fix, inspect } = event.target.closest('button')?.dataset || {};
-    if (fix) revealField(fix);
+    if (inspect === 'propOverlap') inspectClearance();
+    else if (fix) revealField(fix);
     else if (inspect) inspectCheck(inspect);
+}
+
+// Readings are formatted from validated numbers and fixed unit strings.
+function setReading(element, text) {
+    if (element.textContent === text) return;
+    const match = text.match(/^(.*) (mm|A|分)$/);
+    if (!match) {
+        element.textContent = text;
+        return;
+    }
+    const unit = document.createElement('small');
+    unit.textContent = match[2];
+    element.replaceChildren(match[1] + ' ', unit);
+}
+
+function signedGap(mm) {
+    if (Math.abs(mm) < 0.05) return '0.0';
+    return (mm < 0 ? '−' : '+') + Math.abs(mm).toFixed(1);
+}
+
+// Project the same blade tips as the Three.js line, in CSS pixels at any pixel ratio.
+function projectTips(tips, matrix, camera, width, height) {
+    const points = tips.map(tip => tip.clone().applyMatrix4(matrix).project(camera));
+    if (points.some(p => Math.abs(p.x) > 1 || Math.abs(p.y) > 1 || Math.abs(p.z) > 1)) return null;
+    return points.map(p => [(p.x + 1) * width / 2, (1 - p.y) * height / 2]);
+}
+
+function positionTipMeasure() {
+    const measure = $('tipMeasure');
+    const data = rotorOverlay?.userData.measurement;
+    const viewer = $('viewer');
+    if (!data || !rotorOverlay.visible || CS.phase !== 'nominal' || contextLost || viewer.hasAttribute('data-invalid')) {
+        measure.hidden = true;
+        return;
+    }
+    const points = projectTips(data.tips, rotorOverlay.matrixWorld, camera, viewer.clientWidth, viewer.clientHeight);
+    measure.hidden = !points;
+    if (!points) return;
+    const [[x1, y1], [x2, y2]] = points;
+    const label = $('tipLabel');
+    const value = signedGap(data.clearanceMm) + ' mm';
+    setReading(label, value);
+    const state = data.clearanceMm <= 0 ? 'overlap' : data.clearanceMm < 3 ? 'close' : 'clear';
+    if (measure.dataset.state !== state) measure.dataset.state = state;
+    $('tipStart').style.transform = `translate(${x1}px, ${y1}px)`;
+    $('tipEnd').style.transform = `translate(${x2}px, ${y2}px)`;
+    const middleX = (x1 + x2) / 2, middleY = (y1 + y2) / 2;
+    // Keep both endpoints visible when the gap is narrower than the text.
+    const tight = Math.abs(x1 - x2) < 100 && Math.abs(y1 - y2) < 36;
+    const offset = tight ? (middleY < 110 ? 25 : -25) : 0;
+    label.style.transform = `translate(${middleX}px, ${middleY + offset}px) translate(-50%, -50%)`;
+}
+
+function bindQuickSheet() {
+    const panel = $('quickPanel');
+    const handle = panel.querySelector('summary');
+    const mobile = matchMedia('(max-width: 767px)');
+    const setDefault = () => { panel.open = !mobile.matches; };
+    setDefault();
+    mobile.addEventListener?.('change', setDefault);
+    let start = null;
+    let swiped = false;
+    handle.addEventListener('pointerdown', event => {
+        swiped = false;
+        if (!mobile.matches || !event.isPrimary || event.button !== 0) return;
+        start = event.clientY;
+        handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointerup', event => {
+        if (start === null || !event.isPrimary) return;
+        const dy = event.clientY - start;
+        start = null;
+        if (Math.abs(dy) < 24) return;
+        swiped = true;
+        panel.open = dy < 0;
+    });
+    handle.addEventListener('pointercancel', () => { start = null; });
+    handle.addEventListener('click', event => {
+        if (swiped && event.detail > 0) event.preventDefault();
+        swiped = false;
+    });
+    panel.addEventListener('toggle', () => {
+        if (mobile.matches && panel.open) window.scrollTo(0, 0);
+        requestAnimationFrame(onResize);
+    });
+    panel.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && panel.open) {
+            panel.open = false;
+            handle.focus();
+        }
+    });
+}
+
+function inspectClearance() {
+    inspectCheck('propOverlap');
+    $('quickPanel').open = true;
+    $('secProp').open = true;
+    if (!matchMedia('(max-width: 767px)').matches) {
+        requestAnimationFrame(() => $('quickPanel').scrollIntoView({ block: 'nearest' }));
+    }
+}
+
+let clearanceBefore = null;
+
+function startClearanceEdit() {
+    rememberCurrentConfig();
+    clearanceBefore = currentLayout($('sizeType').value)?.clearanceMm ?? null;
+    if (droneGroup) setViewerMode('top');
+}
+
+function changeQuickArm(value) {
+    setEl('armLength', value);
+    setEl('armValue', value);
+    scheduleSimulation();
+}
+
+function changeQuickDiameter(value, fromSettings = false) {
+    if (fromSettings) setEl('propDiameter', $('quickDiameter').value);
+    startClearanceEdit();
+    setEl('propDiameter', value);
+    updateSimulation();
+}
+
+function changeQuickBlade(value) {
+    if (value === bladeCount) return;
+    rememberCurrentConfig();
+    selectBlade(value);
+}
+
+function clearanceActions(layout, config) {
+    if (!layout || layout.clearanceMm > 0) return {};
+    const diameter = Number(config.propDiameter === 'auto' ? config.sizeType : config.propDiameter);
+    const arm = Math.floor(layout.armMm * diameter / layout.contactDiameter) + 1;
+    const smaller = Array.from($('propDiameter').options, option => Number(option.value))
+        .filter(value => value < layout.contactDiameter && value < diameter);
+    return {
+        arm: currentKit()?.adjustable && arm <= Number($('armLength').max) ? arm : null,
+        diameter: smaller.length ? Math.max(...smaller) : null
+    };
+}
+
+function resolveOverlap(extend) {
+    const actions = clearanceActions(currentLayout($('sizeType').value), getConfig());
+    if (extend && actions.arm) {
+        startClearanceEdit();
+        setEl('armLength', actions.arm);
+        setEl('armValue', actions.arm);
+        updateSimulation();
+        repaintAllSliders();
+    } else if (!extend && actions.diameter) changeQuickDiameter(String(actions.diameter));
+}
+
+function updateQuickPanel(layout, config) {
+    const gap = $('quickGap');
+    const mm = layout?.clearanceMm;
+    const changed = layout && clearanceBefore !== null && clearanceBefore !== mm;
+    for (const id of ['sideChange', 'quickChange']) {
+        const output = $(id);
+        output.hidden = !changed;
+        setReading(output, changed ? `${signedGap(clearanceBefore)} → ${signedGap(mm)} mm` : '');
+    }
+    gap.className = mm <= 0 ? 'over' : mm < 3 ? 'caution' : '';
+    const gapText = !layout ? '間距未校準' : mm === 0 ? '槳盤接觸' :
+        `${mm < 0 ? '槳盤重疊' : '槳尖間距'} ${Math.abs(mm).toFixed(1)} mm`;
+    setReading(gap, gapText);
+    $('gapWarning').hidden = !(mm <= 0);
+    $('gapWarningText').textContent = `${gapText} · 俯視並調整`;
+    $('quickArmRow').hidden = !currentKit()?.adjustable;
+    $('quickFixed').hidden = !$('quickArmRow').hidden;
+    $('quickFixed').textContent = layout ? '固定機架 · ' + layout.armText : '固定機架';
+    setEl('quickArm', config.armLength);
+    setReading($('quickLength'), `${config.armLength} mm`);
+    for (const n of [2, 3, 4]) $('quickBlade' + n).setAttribute('aria-pressed', n === bladeCount);
+    const actions = clearanceActions(layout, config);
+    $('extendArm').hidden = !actions.arm;
+    $('reduceProp').hidden = !actions.diameter;
+    setReading($('extendArmText'), actions.arm ? `加長至 ${actions.arm} mm` : '');
+    $('reducePropText').textContent = actions.diameter ? `縮小至 ${actions.diameter} 吋` : '';
+    return gapText;
 }
 
 function inspectCheck(id) {
@@ -1579,7 +1758,7 @@ function needsRebuild(size) {
     if (!droneGroup && modelLoaded) return true;
     if (builtConfig.size !== size) return true;
     if (modelLoaded === 'procedural') {
-        if (builtConfig.motorAmps !== $('motorAmps').value) return true;
+        if (builtConfig.motorAmps !== $('motorAmps').value || builtConfig.motor !== currentMotor()) return true;
     }
     return false;
 }
@@ -1593,6 +1772,7 @@ function updateViewerTools() {
     $('hudHint').textContent = viewerMode === 'showcase' ? '拖曳旋轉，捲動縮放' : '固定視角，捲動縮放';
     $('riskDemo').hidden = !riskDemoKey || viewerMode !== 'showcase';
     if (rotorOverlay) rotorOverlay.visible = viewerMode === 'top';
+    if (viewerMode !== 'top' || !rotorOverlay) $('tipMeasure').hidden = true;
 }
 
 function setViewerMode(mode) {
@@ -1643,6 +1823,7 @@ function updatePropGeometryHints(layout) {
         const diameter = Number(option.value === 'auto' ? size : option.value);
         const label = layout && diameter >= layout.contactDiameter ? `${option.dataset.label} · 槳盤干涉`
             : option.dataset.label;
+        option.dataset.displayLabel = label;
         if (option.textContent !== label) option.textContent = label;
     }
     $('propGeometryHint').textContent = layout
@@ -1651,6 +1832,13 @@ function updatePropGeometryHints(layout) {
         : rotorMounts.length
             ? '槳徑、螺距與葉片數會更新預覽。機架與馬達位置固定，模型未校準實物尺寸。'
             : '固定模型預覽。若模型沒有可辨識的槳軸，會保留原槳。';
+    const quick = $('quickDiameter');
+    if (quick.options.length !== select.options.length) quick.innerHTML = select.innerHTML;
+    for (const [index, option] of Array.from(quick.options).entries()) {
+        const label = select.options[index].dataset.displayLabel;
+        if (option.textContent !== label) option.textContent = label;
+    }
+    quick.value = select.value;
     if (layout) $('frameDimensions').textContent = `${layout.armText} · 對角馬達中心距 ${layout.wheelbaseMm} mm`;
 }
 
@@ -1789,18 +1977,18 @@ function bakeSkyOcclusion(root, minY, maxY) {
 // the nominal build in mm: heights from the model's own zero, and
 // packMid and labelMid measured toward the tail. Only the Freestyle arm can be adjusted.
 const KITS = {
-    freestyle5: { label: '5 吋 Freestyle', adjustable: true, size: 5, amps: 35, motorX: 85, motorZ: 69.8, seat: 9, blade: 20.3, top: 104,
+    freestyle5: { label: '5 吋 Freestyle', mount: 16, adjustable: true, size: 5, amps: 35, motorX: 85, motorZ: 69.8, seat: 9, blade: 20.3, top: 104,
         capacity: 1700, cells: 4, pack: [78, 38, 34], packBase: 43.2, packMid: 8, packLength: [43.2, 80], packWidth: [26.7, 45.7],
         labelSize: [25.9, 13], labelMid: 8, labelColor: '#d8652b', labelInk: '#f2efe8', propColor: 0x69737e, chord: 1 },
-    race5: { label: '5 吋 Race', size: 5, amps: 45, motorX: 80, motorZ: 88, seat: 9, blade: 20.98, top: 89,
+    race5: { label: '5 吋 Race', mount: 16, size: 5, amps: 45, motorX: 80, motorZ: 88, seat: 9, blade: 20.98, top: 89,
         capacity: 1800, cells: 6, pack: [92, 44, 36], packBase: 40, packMid: -13, packLength: [54, 100], packWidth: [28, 50],
         labelSize: [24, 11.9], labelMid: -1, labelColor: '#c3d42e', labelInk: '#15171a', propColor: 0xc9d2da, chord: 1 },
     // Deadcat: rearX and rearZ place the rear motors, on their own shorter arms
-    longrange7: { label: '7 吋 Long Range', size: 7, amps: 30, motorX: 140, motorZ: 84, rearX: 114, rearZ: 110, seat: 10, blade: 23.19, top: 105,
+    longrange7: { label: '7 吋 Long Range', mount: 19, size: 7, amps: 30, motorX: 140, motorZ: 84, rearX: 114, rearZ: 110, seat: 10, blade: 23.19, top: 105,
         capacity: 3000, cells: 6, pack: [130, 46, 44], packBase: 47, packMid: 11, packLength: [78, 130], packWidth: [32, 54],
         labelSize: [29, 14.4], labelMid: 14, labelColor: '#3d9bdc', labelInk: '#15171a', propColor: 0x59626c, chord: 0.947 },
     // The pack sits crosswise under one strap, so its label is off to one side
-    tiny35: { label: '3.5 吋 Tiny', size: 3.5, amps: 20, motorX: 62, motorZ: 50, seat: 7, blade: 15.54, top: 67,
+    tiny35: { label: '3.5 吋 Tiny', mount: 12, size: 3.5, amps: 20, motorX: 62, motorZ: 50, seat: 7, blade: 15.54, top: 67,
         capacity: 850, cells: 4, pack: [60, 30, 28], packAcross: true, packBase: 33.5, packMid: -4, packLength: [48, 66], packWidth: [21, 34],
         labelSize: [16.5, 8.2], labelMid: -4, labelSide: 18, labelColor: '#d2488f', labelInk: '#15171a', propColor: 0xaeb7c0, chord: 1.136 }
 };
@@ -1829,6 +2017,7 @@ function kitLayout(kit, armLength, diameter) {
     const [a, b] = [[1, 0], [0, 3], [3, 2]].map(pair => pair.map(i => corners[i]))
         .sort((p, q) => Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) - Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]))[0];
     const share = layout.propRadius / Math.hypot(b[0] - a[0], b[1] - a[1]);
+    result.closest = [a, b];
     result.gap = [share, 1 - share].map(t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
     return result;
 }
@@ -1899,7 +2088,7 @@ function reshapePart(part, offset) {
 const KIT_BLADE = [[4, 9, 2.6, 0, 2.6], [13, 12, 2.2, 0.6, 2.8], [26, 17, 1.9, 1.6, 3], [41, 16, 1.6, 1, 3.2],
     [55, 12.5, 1.3, -1, 3.3], [61.5, 8.6, 1.1, -2.9, 3.3], [64, 5, 0.9, -4.1, 3.3], [64.75, 2.4, 0.7, -4.9, 3.3]];
 
-function createKitBlade(radius, pitch, direction, chordScale) {
+function createKitBlade(radius, pitch, direction, chordScale, fit) {
     const outline = new THREE.CatmullRomCurve3([[0.5, 0], [0.3, 0.75], [0, 1], [-0.3, 0.55], [-0.5, 0], [-0.2, 0.05], [0.2, 0.05]]
         .map(([along, up]) => new THREE.Vector3(along, up, 0)), true).getPoints(20).slice(0, -1);
     const shape = new THREE.CubicInterpolant(KIT_BLADE.map(row => row[0]), KIT_BLADE.flatMap(row => row.slice(1)), 4);
@@ -1909,8 +2098,20 @@ function createKitBlade(radius, pitch, direction, chordScale) {
     for (let i = 0; i <= stations; i++) {
         const t = i / stations;
         const r = tip[0] - (tip[0] - KIT_BLADE[0][0]) * Math.pow(1 - t, 1.35);
-        const [chord, thickness, sweep, height] = shape.evaluate(r);
-        const angle = Math.min(0.62, Math.atan(pitch / (2 * Math.PI * r * scale)));
+        let [chord, thickness, sweep, height] = shape.evaluate(r);
+        if (fit) {
+            // The root starts inside the hub and widens from there.
+            const hub = (fit.screwed ? 5 : 6.3) / 25.4, start = KIT_BLADE[0][0] * scale;
+            const half = Math.sqrt(Math.max(0, hub * hub - start * start)) * 0.95 + (r * scale - start) * 0.9;
+            chord = Math.min(chord, 2 * half / (chordScale * scale));
+        }
+        let angle = Math.min(0.62, Math.atan(pitch / (2 * Math.PI * r * scale)));
+        if (fit) {
+            // Over a real motor the root lies flatter, so its lower edge clears the bell; it twists freely beyond.
+            const room = fit.drop - thickness * scale / 2 + (height - 3.3) / 25.4;
+            const flat = Math.min(angle, Math.asin(THREE.MathUtils.clamp(room / (chord * chordScale * scale / 2), 0, 1)));
+            angle = THREE.MathUtils.lerp(flat, angle, THREE.MathUtils.smoothstep(r * scale, fit.radius * 1.08, fit.radius * 1.6));
+        }
         const sin = Math.sin(angle), cos = Math.cos(angle);
         for (const point of outline) {
             const along = point.x * chord * chordScale, up = point.y * thickness;
@@ -1926,7 +2127,10 @@ function createKitBlade(radius, pitch, direction, chordScale) {
             face(b, b + around, a + around);
         }
     }
-    for (let j = 1; j < around - 1; j++) face(stations * around, stations * around + j, stations * around + j + 1);
+    for (let j = 1; j < around - 1; j++) {
+        face(stations * around, stations * around + j, stations * around + j + 1);
+        face(0, j + 1, j);
+    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setIndex(indices);
@@ -1934,24 +2138,35 @@ function createKitBlade(radius, pitch, direction, chordScale) {
     return geometry;
 }
 
-function createKitPropeller(blades, radius, pitch, direction, shaftRadius, motorScale) {
+function createKitPropeller(blades, radius, pitch, direction, shaftRadius, motorScale, fit) {
     const group = new THREE.Group();
     const { propColor, chord, blade: bladeHeight } = currentKit();
     const material = new THREE.MeshPhysicalMaterial({
         color: new THREE.Color(propColor).convertSRGBToLinear(), roughness: 0.3, metalness: 0.02, clearcoat: 0.8, clearcoatRoughness: 0.15
     });
     material.envMapIntensity = 0.8;
-    const blade = createKitBlade(radius, pitch > 0 ? pitch : 4, direction, chord);
+    const blade = createKitBlade(radius, pitch > 0 ? pitch : 4, direction, chord, fit);
     for (let i = 0; i < blades; i++) {
         const mesh = new THREE.Mesh(i ? blade.clone() : blade, material.clone());
         mesh.rotation.y = i / blades * Math.PI * 2;
         mesh.castShadow = true;
         group.add(mesh);
     }
-    const hub = new THREE.Mesh(new THREE.LatheGeometry([[2.55, 0], [6.5, 0], [6.5, 5.8], [5.7, 6.6], [2.55, 6.6]]
+    const hub = new THREE.Mesh(new THREE.LatheGeometry((fit?.screwed ? [[0.8, 0], [5.2, 0], [5.2, 4.7], [4.5, 5.4], [0.8, 5.4]]
+        : [[2.55, 0], [6.5, 0], [6.5, 5.8], [5.7, 6.6], [2.55, 6.6]])
         .map(([r, y]) => new THREE.Vector2(r / 25.4 * motorScale, (y - 3.3) / 25.4 * motorScale)), 32), material.clone());
     hub.castShadow = true;
     group.add(hub);
+    if (fit?.screwed) {
+        // Two M2 screws hold the propeller to the bell instead of a nut.
+        for (const side of [-2.5, 2.5]) {
+            const screw = new THREE.Mesh(new THREE.CylinderGeometry(1.8 * MM, 1.8 * MM, 1.3 * MM, 16), kitMaterial('metal:#3a3d42'));
+            screw.position.set(side * MM, 2.75 * MM, 0);
+            screw.castShadow = true;
+            group.add(screw);
+        }
+        return group;
+    }
     const nut = kitPart('PROP_NUT');
     nut.scale.setScalar(motorScale);
     nut.position.y = -bladeHeight * MM * motorScale;
@@ -2031,9 +2246,10 @@ function buildProceduralDrone(size) {
     const { corners, armMm } = currentLayout(size);
     const amps = parseFloat($('motorAmps').value) || kit.amps;
     const frameScale = 1 + (parseFloat(size) - kit.size) * 0.11;
-    const motorScale = THREE.MathUtils.clamp(frameScale * (0.86 + amps / 120) / (0.86 + kit.amps / 120), 0.75, 1.3);
+    const real = currentMotor();
+    const motorScale = real ? 1 : THREE.MathUtils.clamp(frameScale * (0.86 + amps / 120) / (0.86 + kit.amps / 120), 0.75, 1.3);
     const arm = Math.hypot(kit.motorX, kit.motorZ) * MM, stretchFrom = 1.5, stretchTo = 3.6;
-    const seatY = kitHeight(kit.seat), bladeY = kit.blade * MM;
+    const seatY = kitHeight(kit.seat);
 
     for (const name of ['FRAME', 'ELECTRONICS', 'ESC_STACK', 'FC_STACK', ...Object.keys(KIT_BODY_PARTS),
         ...Array.from({ length: 6 }, (_, i) => `STANDOFF_${i}`)]) {
@@ -2053,7 +2269,8 @@ function buildProceduralDrone(size) {
         const tape = kitPart('ARM_TAPE' + end);
         const foot = kitPart('ARM_FOOT' + end);
         const motor = new THREE.Group();
-        const base = kitPart('MOTOR_BASE'), bell = kitPart('MOTOR_BELL');
+        const { base, bell, blade, fit } = real ? createRealMotor(real)
+            : { base: kitPart('MOTOR_BASE'), bell: kitPart('MOTOR_BELL'), blade: kit.blade };
         base.name = `MOTOR_STATOR_${i}`;
         bell.name = `MOTOR_BELL_${i}`;
         motor.scale.setScalar(motorScale);
@@ -2063,8 +2280,8 @@ function buildProceduralDrone(size) {
         group.add(...stretched, tape, foot, motor);
         droneGroup.add(group);
         rotorMounts.push({
-            position: new THREE.Vector3(cx, seatY + bladeY * motorScale, cz), direction: i % 2 === 0 ? 1 : -1,
-            unitsPerInch: 1, shaftRadius: 0.1 * motorScale, motorScale, bell
+            position: new THREE.Vector3(cx, seatY + blade * MM * motorScale, cz), direction: i % 2 === 0 ? 1 : -1,
+            unitsPerInch: 1, shaftRadius: 0.1 * motorScale, motorScale, bell, fit
         });
         return { stretched, tape, foot, motor, length: Math.hypot(cx, cz) };
     });
@@ -2112,7 +2329,8 @@ function buildProceduralDrone(size) {
         propPitch: $('propPitch').value,
         batCap: $('batCapacity').value,
         batS: $('batS').value,
-        motorAmps: $('motorAmps').value
+        motorAmps: $('motorAmps').value,
+        motor: currentMotor()
     };
 }
 
@@ -2123,6 +2341,7 @@ function onResize() {
     camera.updateProjectionMatrix();
     renderer.setSize(c.clientWidth, c.clientHeight);
     if (composer) composer.setSize(c.clientWidth, c.clientHeight);
+    if (viewerMode !== 'showcase') frameInspectionView();
 }
 
 
@@ -2161,13 +2380,12 @@ function updateModelPreview(config) {
     const kit = currentKit();
     const layout = kit && kitLayout(kit, Number(config.armLength), diameter);
     const propOverlap = layout !== null && layout.clearanceMm <= 0;
-    $('freestyleArm').hidden = !kit?.adjustable;
+    $('armControls').hidden = !kit?.adjustable;
+    const gapText = updateQuickPanel(layout, config);
     if (layout) {
         const clearance = $('propClearance');
-        clearance.className = propOverlap ? 'help over' : 'help';
-        clearance.textContent = propOverlap
-            ? `相鄰槳盤重疊 ${Math.abs(layout.clearanceMm).toFixed(1)} mm`
-            : `最小槳尖間距 ${layout.clearanceMm.toFixed(1)} mm`;
+        clearance.className = 'help ' + $('quickGap').className;
+        setReading(clearance, gapText);
         renderPropPlan(layout, propOverlap);
     }
     const changingMotor = dragSample?.field === 'motorAmpsSlider' && layout && droneGroup;
@@ -2206,10 +2424,10 @@ const FIELD_NAMES = { armValue: '機臂長度', customKV: 'KV 值', motorAmps: '
 const LOAD_NAMES = { 100: '滿載情境', 55: '高負載情境', 35: '中負載情境', 22: '低負載情境' };
 // Settings groups, with the fields and checks that belong to each.
 const GROUPS = {
-    Frame: { fields: ['armValue'], checks: ['propOverlap', 'bodyOverlap'] },
-    Prop: { fields: [], checks: ['prop'] },
+    Frame: { fields: [], checks: ['fc'] },
+    Prop: { fields: ['armValue'], checks: ['prop', 'propOverlap', 'bodyOverlap'] },
     Motor: { fields: ['customKV', 'motorAmps'], checks: ['motor'] },
-    Esc: { fields: ['escAmps'], checks: ['esc', 'fc'] },
+    Esc: { fields: ['escAmps'], checks: ['esc'] },
     Bat: { fields: ['batCapacity', 'batC', 'batRi'], checks: ['bat', 'sag'] },
     Weight: { fields: ['motorEff', 'droneWeight'], checks: ['tw'] }
 };
@@ -2281,10 +2499,16 @@ function updateSimulation() {
     const invalid = errors.length > 0;
     updatePresetStatus();
     renderSummaries(getConfig());
+    renderMotorChoice();
     document.querySelector('main').toggleAttribute('data-invalid', invalid);
     $('results').toggleAttribute('data-invalid', invalid);
     $('viewer').toggleAttribute('data-invalid', invalid);
     if (invalid) {
+        $('sideChange').hidden = $('quickChange').hidden = $('tipMeasure').hidden = true;
+        $('quickGap').textContent = '請修正輸入';
+        for (const id of ['resultTime', 'resultRatio', 'resultCurrent']) $(id).textContent = '—';
+        $('mobileStatus').setAttribute('aria-label', '查看檢查結果');
+        $('gapWarning').hidden = $('extendArm').hidden = $('reduceProp').hidden = true;
         showInvalidFields(errors);
         evaluateCrashNarrative([]);
         $('buildComparison').hidden = true;
@@ -2305,23 +2529,25 @@ function updateSimulation() {
     const fcMaxS = Number(config.fcMaxS);
 
     const { propOverlap, bodyOverlap, overlapMm, conflicts } = updateModelPreview(config);
-    const { maxV, nomV, rpm, batAh, maxDis, totA, reqDis, reqEsc, loadInput, loadPercent,
+    const { maxV, nomV, rpm, batAh, maxDis, totA, reqDis, reqEsc, loadPercent,
         load, vsag, actualV, pwr, thr1, sagPct, totThr, twRatio, kvMax, kvMin, levels, score } = calculatePerformance(config);
     rpmGlobal = rpm;
     $('loadAssumption').textContent = `${loadPercent}% × 單顆上限 ${mAmps} A，估算每顆 ${load.motorCurrent.toFixed(1)} A、全機 ${load.current.toFixed(1)} A。電調與電池規格檢查採用輸入的電流上限。`;
-    $('propEstimateNote').textContent = '槳徑與葉片數用於配置摘要及幾何檢查。工況推力依輸入效率換算，實測參照另列。';
+    $('propEstimateNote').textContent = '槳徑用於續航估算與幾何檢查，葉片數只用於配置摘要和 3D。工況推力依輸入效率換算，實測參照另列。';
     const sample = matchedBench(config);
     $('benchStatus').textContent = sample
         ? `EMAX ECO II 2306 ${sample.kv}KV ＋ ${sample.prop} 三葉，滿油門台架：${sample.voltage} V、${sample.current} A、單顆 ${sample.thrust} g。單顆實測效率 ${(sample.thrust / (sample.voltage * sample.current)).toFixed(2)} g/W。工況估算另計。`
         : '選擇原廠測試組合後套用。變更馬達、電池串數或槳規格後，僅顯示相符的樣本。';
 
     let currentRows = '';
-    for (const [id, ratio, name] of [['ftAggressive', 0.55, '高負載'], ['ftNormal', 0.35, '中負載'], ['ftCruise', 0.22, '低負載']]) {
-        const scenario = estimateLoad({ ...loadInput, ratio });
-        $(id).textContent = scenario.inRange ? `${scenario.minutes.toFixed(1)} 分` : '—';
-        currentRows += `<dt>${name} ${Math.round(ratio * 100)}% 全機電流</dt><dd>${scenario.current.toFixed(1)} A</dd>`;
+    const flight = estimateEndurance(config);
+    for (const [id, scenario, name] of [['ftCruise', flight.cruise, '平穩巡航'], ['ftNormal', flight.normal, '一般飛行'], ['ftAggressive', flight.hard, '激烈飛行']]) {
+        setReading($(id), flightMinutes(scenario));
+        currentRows += `<dt>${name}全機電流</dt><dd>${scenario.current === null ? '—' : `${scenario.current.toFixed(1)} A`}</dd>`;
     }
-    $('barTime').textContent = $('ftNormal').textContent;
+    $('flightAssumption').textContent = `續航依全機重量（含電池）和槳徑估算：懸停約 ${Math.round(flight.hoverPower)} W，巡航取 ${FLIGHT.cruise} 倍、一般飛行 ${FLIGHT.normal} 倍，另加機上設備 ${FLIGHT.electronics} W。激烈飛行取峰值電流的 ${FLIGHT.hardShare * 100}%。動力效率假設 ${FLIGHT.efficiency * 100}%，電池用到剩 ${Math.round(100 - FLIGHT.usable * 100)}%。風、溫度、電池老化和飛法都會改變實際時間。`;
+    for (const id of ['resultTime', 'barTime']) setReading($(id), flightMinutes(flight.normal));
+    setReading($('resultCurrent'), load.inRange ? load.current.toFixed(1) + ' A' : '—');
 
     const { sag: sagLv, motor: rpmLv, prop: propLv, esc: escLv, fc: fcLv, bat: batLv, tw: twLv } = levels;
     const motorDanger = rpmLv === 'danger', propDanger = propLv === 'danger',
@@ -2364,6 +2590,7 @@ function updateSimulation() {
     const sorted = checks.slice().sort((a, b) => order[a.lv] - order[b.lv]);
     const passed = checks.filter(c => c.lv === 'ok');
     renderIssues(sorted.filter(c => c.lv !== 'ok').map(c => issueHtml(c.t, c.v, c.m, c.lv,
+        c.id === 'propOverlap' ? '<button type="button" class="link" data-inspect="propOverlap">俯視並調整</button>' :
         `<button type="button" class="link" data-fix="${fixFor(c.id)[1]}">${fixFor(c.id)[0]}</button><button type="button" class="link quiet" data-inspect="${c.id}">在 3D 中查看</button>`)).join(''));
     $('passList').innerHTML = passed.map(c => `<li><div class="row"><b>${c.t}</b><span>${c.v}</span></div><p>${c.m}</p></li>`).join('');
     $('passCount').textContent = `${passed.length} 項通過`;
@@ -2379,7 +2606,7 @@ function updateSimulation() {
         : nD ? (nW ? `另有 ${nW} 項提醒` : '其他項目都通過')
         : nW ? '沒有未通過的項目' : '沒有需要處理的項目';
     $('barCheck').className = level || 'warn';
-    $('barCheck').textContent = nD ? `${nD} 項未通過` : nW ? `${nW} 項提醒` : '全部通過';
+    $('barCheck').textContent = propOverlap ? '槳盤干涉' : nD ? `${nD} 項未通過` : nW ? `${nW} 項提醒` : '全部通過';
 
     for (const [group, { checks: ids }] of Object.entries(GROUPS)) {
         const worst = sorted.find(c => ids.includes(c.id));
@@ -2390,7 +2617,8 @@ function updateSimulation() {
     $('hero').classList.toggle('alert', twLv === 'danger');
     $('heroNum').innerHTML = load.inRange ? `${twRatio.toFixed(2)}<small>:1</small>` : '—';
     $('heroSub').textContent = load.inRange ? LOAD_NAMES[loadPercent] : '超出估算範圍';
-    $('barRatio').textContent = load.inRange ? twRatio.toFixed(2) : '—';
+    $('resultRatio').textContent = $('barRatio').textContent = load.inRange ? twRatio.toFixed(2) : '—';
+    $('mobileStatus').setAttribute('aria-label', propOverlap ? '槳盤干涉，俯視並調整' : '查看檢查結果');
 
     // — Context scale: marker position + light up the band we're in —
     const SCALE_MAX = 14;
@@ -2786,6 +3014,7 @@ function animate(now) {
     if (controls && CS.phase === 'nominal') controls.update();
     if (partOutline && selectedPart) partOutline.update();
     if (composer) composer.render(); else renderer.render(scene, camera);
+    if (viewerMode === 'top') positionTipMeasure();
     if (dragSample) dragSample.frames++;
     if (droneGroup && performanceReadings.modelStart !== null) {
         noteModelFrame(performance.now(), renderer.info.memory);
@@ -2842,12 +3071,19 @@ function repaintAllSliders() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
-    renderMotorList();
     renderPresetSpecs();
     wrapSliders();
+    bindQuickSheet();
     if (!loadConfig()) applyPreset('freestyle4s');
     loadBuildLibrary();
     document.querySelector('.preset-cards').addEventListener('keydown', handlePresetKey);
+    for (const id of ['armLength', 'quickArm', 'armValue']) {
+        const input = $(id);
+        input.addEventListener('pointerdown', startClearanceEdit);
+        input.addEventListener('keydown', event => {
+            if (!event.repeat && /^(Arrow|Page|Home|End|\d|Backspace|Delete)/.test(event.key)) startClearanceEdit();
+        });
+    }
     document.addEventListener('pointerdown', event => {
         if (event.target.closest('input[type="range"], #viewer canvas')) beginDragSample(event.target);
     });
