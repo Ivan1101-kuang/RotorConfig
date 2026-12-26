@@ -13,7 +13,7 @@
         .preset-card { min-width: 0; }
         :where(.preset-photo) { width: 100%; height: auto; }
     </style>
-    <link rel="stylesheet" href="src/site.css?v=f22f739d227a">
+    <link rel="stylesheet" href="src/site.css?v=e8af1e8b4ef0">
 </head>
 <body>
     <svg class="icon-defs" aria-hidden="true" width="0" height="0">
@@ -45,7 +45,7 @@
     </svg>
 
 <header>
-    <h1>旋翼智配 <strong>RotorConfig</strong></h1><span class="tagline">穿越機配置檢查與性能估算</span>
+    <h1><strong>RotorConfig</strong></h1><span class="tagline">穿越機配置檢查與性能估算</span>
     <div class="end"><button type="button" id="languageToggle" class="btn" aria-label="Switch to Traditional Chinese">中文</button><span class="save-state" id="saveStatus" role="status">自動儲存</span><button type="button" class="btn" onclick="openLibrary()"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-compare"/></svg>配置管理與比較</button></div>
     <nav class="tabs" aria-label="頁面區段"><button type="button" data-panel="viewer" onclick="showMobilePanel('viewer')">3D 預覽</button><button type="button" data-panel="config" onclick="showMobilePanel('config')">配置</button><button type="button" data-panel="results" onclick="showMobilePanel('results')">分析</button></nav>
 </header>
@@ -90,8 +90,11 @@
                         <div>
                             <label class="field-label" for="propPitch">螺距</label>
                             <select id="propPitch" onchange="updateSimulation()">
+                                <option value="2.5">2.5"</option>
                                 <option value="3.0">3.0"</option>
+                                <option value="3.6">3.6"</option>
                                 <option value="4.0" selected>4.0"</option>
+                                <option value="4.3">4.3"</option>
                                 <option value="4.5">4.5"</option>
                                 <option value="5.0">5.0"</option>
                                 <option value="5.1">5.1"</option>
@@ -99,13 +102,52 @@
                             </select>
                         </div>
                     </div>
-                    <div class="field-row"><span class="field-label" id="bladeLabel">葉片數</span>
+                    <div class="field-row"><span class="field-label" id="bladeLabel">葉片數 <b id="bladeValue"></b></span>
                         <div class="seg" role="group" aria-labelledby="bladeLabel">
                             <button class="icon-only" type="button" id="blade2" aria-pressed="true" onclick="changeQuickBlade(2)" aria-label="2 葉" title="2 葉"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-blade2"/></svg></button>
                             <button class="icon-only" type="button" id="blade3" aria-pressed="false" onclick="changeQuickBlade(3)" aria-label="3 葉" title="3 葉"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-blade3"/></svg></button>
                             <button class="icon-only" type="button" id="blade4" aria-pressed="false" onclick="changeQuickBlade(4)" aria-label="4 葉" title="4 葉"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-blade4"/></svg></button>
                         </div>
                     </div>
+                    <div class="field">
+                        <span class="field-label" id="propColorLabel">槳色 <b id="propColorName">預設</b></span>
+                        <div class="swatches" role="radiogroup" aria-labelledby="propColorLabel">
+                            <label class="swatch" id="stockSwatch" style="--swatch: #69737e" title="預設"><input type="radio" name="propColor" id="propColor-stock" value="stock" aria-label="預設" checked onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #2a2d31" title="黑色"><input type="radio" name="propColor" id="propColor-black" value="black" aria-label="黑色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #f1f3f5" title="白色"><input type="radio" name="propColor" id="propColor-white" value="white" aria-label="白色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #d8323a" title="紅色"><input type="radio" name="propColor" id="propColor-red" value="red" aria-label="紅色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #f0762b" title="橘色"><input type="radio" name="propColor" id="propColor-orange" value="orange" aria-label="橘色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #f2c52e" title="黃色"><input type="radio" name="propColor" id="propColor-yellow" value="yellow" aria-label="黃色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #35b56a" title="綠色"><input type="radio" name="propColor" id="propColor-green" value="green" aria-label="綠色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #2f7de0" title="藍色"><input type="radio" name="propColor" id="propColor-blue" value="blue" aria-label="藍色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #8a55d6" title="紫色"><input type="radio" name="propColor" id="propColor-purple" value="purple" aria-label="紫色" onchange="choosePropColor(this.value)"></label>
+                            <label class="swatch" style="--swatch: #ec5fa4" title="粉色"><input type="radio" name="propColor" id="propColor-pink" value="pink" aria-label="粉色" onchange="choosePropColor(this.value)"></label>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <div class="field-row"><label class="field-label" for="propClear">槳葉透明度</label><output id="propClearValue" for="propClear">45%</output></div>
+                        <input type="range" id="propClear" min="0" max="80" step="5" value="45" oninput="choosePropClear(this.value)">
+                    </div>
+                    <div id="guardOption" hidden>
+                        <label class="check"><input type="checkbox" id="propGuard" aria-describedby="guardInfo" onchange="choosePropGuard(this.checked)"> 裝上防撞框</label>
+                        <div id="guardColors" hidden>
+                            <span class="field-label" id="guardColorLabel">防撞框顏色 <b id="guardColorName">黑色</b></span>
+                            <div class="swatches" role="radiogroup" aria-labelledby="guardColorLabel">
+                                <label class="swatch" style="--swatch: #2a2d31" title="黑色"><input type="radio" name="guardColor" id="guardColor-black" value="black" aria-label="黑色" checked onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" id="guardKitSwatch" style="--swatch: #d8652b" title="機身配色"><input type="radio" name="guardColor" id="guardColor-kit" value="kit" aria-label="機身配色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #f1f3f5" title="白色"><input type="radio" name="guardColor" id="guardColor-white" value="white" aria-label="白色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #d8323a" title="紅色"><input type="radio" name="guardColor" id="guardColor-red" value="red" aria-label="紅色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #f0762b" title="橘色"><input type="radio" name="guardColor" id="guardColor-orange" value="orange" aria-label="橘色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #f2c52e" title="黃色"><input type="radio" name="guardColor" id="guardColor-yellow" value="yellow" aria-label="黃色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #35b56a" title="綠色"><input type="radio" name="guardColor" id="guardColor-green" value="green" aria-label="綠色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #2f7de0" title="藍色"><input type="radio" name="guardColor" id="guardColor-blue" value="blue" aria-label="藍色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #8a55d6" title="紫色"><input type="radio" name="guardColor" id="guardColor-purple" value="purple" aria-label="紫色" onchange="chooseGuardColor(this.value)"></label>
+                                <label class="swatch" style="--swatch: #ec5fa4" title="粉色"><input type="radio" name="guardColor" id="guardColor-pink" value="pink" aria-label="粉色" onchange="chooseGuardColor(this.value)"></label>
+                            </div>
+                        </div>
+                        <p class="help" id="guardInfo"></p>
+                    </div>
+                    <p class="help"><span id="propInfo"></span> <a class="link" id="propSource" target="_blank" rel="noopener" hidden>商品資料</a></p>
                     <p id="propRecommend" class="help"></p>
                     <p class="help" id="propGeometryHint"></p>
                     <p class="help">槳標示如 5148：前兩位是直徑（吋），後兩位是螺距 ×10。高螺距需要更大扭矩，要搭配較低 KV 馬達。</p>
@@ -186,6 +228,7 @@
                     </div>
                     <div class="field">
                         <div class="field-row"><label class="field-label" for="batRi">單芯內阻</label><span class="num"><input type="number" id="batRi" min="1" max="30" step="1" value="5" oninput="syncVal('riSlider',this.value)"><i>mΩ</i></span></div>
+                        <output id="sagChange" class="gap-change" hidden></output>
                         <input type="range" id="riSlider" min="1" max="30" step="1" value="5" aria-label="單芯內阻" oninput="syncVal('batRi',this.value)">
                     </div>
                     <p class="help">最大放電電流 = 容量（Ah）× C 數，例如 1300mAh 100C = 130A。內阻越高，大油門時壓降越嚴重。</p>
@@ -201,6 +244,7 @@
                     <div class="field">
                         <div class="field-row"><label class="field-label" for="droneWeight">全機重量</label><span class="num"><input type="number" id="droneWeight" min="100" max="3000" step="10" value="650" oninput="syncVal('weightSlider',this.value)"><i>g</i></span></div>
                         <input type="range" id="weightSlider" min="100" max="3000" step="10" value="650" aria-label="全機重量" oninput="syncVal('droneWeight',this.value)">
+                        <p class="help" id="guardWeight" hidden></p>
                     </div>
                 </div>
             </details>
@@ -211,6 +255,10 @@
     <div class="center-wrap">
         <section id="viewer" aria-label="3D 機體模擬">
             <div class="viewer-state" id="viewerState"><div><b>正在準備 3D</b>可先調整配置與查看分析。</div></div>
+            <div id="viewHint" role="status" hidden></div>
+            <button type="button" id="quickAlerts" class="btn" hidden onclick="openQuickAlerts()">
+                <span id="quickAlertText"></span><span id="tabletRatio"></span>
+            </button>
             <div class="viewer-tools">
                 <div class="seg" role="group" aria-label="3D 視角">
                     <button class="icon-only" type="button" data-view="showcase" aria-pressed="true" onclick="setViewerMode('showcase')" disabled aria-label="展示" title="展示"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-show"/></svg></button>
@@ -276,6 +324,7 @@
                 <div class="field-row" id="quickPropRow">
                     <label for="quickDiameter"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-diameter"/></svg>槳徑</label>
                     <select id="quickDiameter" onchange="changeQuickDiameter(this.value)"></select>
+                    <span id="quickBladeValue"></span>
                     <div class="seg" role="group" aria-label="葉片數">
                         <button class="icon-only" type="button" id="quickBlade2" onclick="changeQuickBlade(2)" aria-label="2 葉" title="2 葉"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-blade2"/></svg></button>
                         <button class="icon-only" type="button" id="quickBlade3" onclick="changeQuickBlade(3)" aria-label="3 葉" title="3 葉"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-blade3"/></svg></button>
@@ -297,6 +346,10 @@
         <button type="button" class="btn" id="gapWarning" hidden onclick="inspectClearance()"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-overlap"/></svg><span id="gapWarningText"></span></button>
         <p class="muted" id="gradeSub"></p>
         <ul class="issues" id="diagList" onclick="handleIssueAction(event)"></ul>
+        <details class="acc" id="otherIssues" hidden>
+            <summary><b id="otherCount"></b></summary>
+            <ul class="issues" id="extraIssues" onclick="handleIssueAction(event)"></ul>
+        </details>
         <dl class="data overview">
             <div><dt><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-thrust"/></svg>推重比</dt><dd id="resultRatio">—</dd></div>
             <div><dt><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-timer"/></svg>一般飛行續航</dt><dd id="resultTime">—</dd></div>
@@ -386,6 +439,10 @@
     <span id="barFacts"><span><small>推重比</small><b id="barRatio">—</b></span><span><small>一般飛行續航</small><b id="barTime">—</b></span><span><small>檢查結果</small><b id="barCheck">—</b></span></span>
 </button>
 
+<dialog id="alertDialog" aria-labelledby="alertTitle">
+    <div class="row"><h2 id="alertTitle">檢查結果</h2><button type="button" class="btn" onclick="$('alertDialog').close()">關閉</button></div>
+    <ul class="issues" id="alertList" onclick="handleIssueAction(event)"></ul>
+</dialog>
 <dialog id="buildLibrary" aria-labelledby="libraryTitle" onclick="if (event.target === this) this.close()">
     <div class="dialog-body">
         <div class="row"><h2 id="libraryTitle">配置管理與比較</h2><button type="button" class="btn" onclick="$('buildLibrary').close()">關閉</button></div>
@@ -398,6 +455,8 @@
             <label class="field-label" for="savedBuild">已儲存配置</label>
             <select id="savedBuild" onchange="renderBuildComparison(); updateCompareOverlay()"><option value="">選擇配置</option></select>
             <div class="actions"><button type="button" class="icon-only btn" id="loadBuild" onclick="loadNamedBuild()" disabled aria-label="載入" title="載入"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-load"/></svg></button><button type="button" class="icon-only btn" onclick="exportBuild()" aria-label="匯出目前配置" title="匯出目前配置"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-export"/></svg></button><button type="button" class="icon-only btn" onclick="$('importBuild').click()" aria-label="匯入 JSON" title="匯入 JSON"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-import"/></svg></button></div>
+            <button type="button" class="btn primary" id="downloadManual" onclick="downloadManual()">下載整機說明書 PDF</button>
+            <a id="manualLink" class="link" hidden download>若未自動下載，請點此儲存 PDF</a>
             <input id="importBuild" type="file" accept=".json,application/json" onchange="importBuildFile(this)" hidden>
             <label class="check"><input id="compareOverlay" type="checkbox" onchange="updateCompareOverlay()" disabled> 在俯視圖疊上已儲存的同機型槳盤（黃虛線）</label>
         </div>
@@ -408,9 +467,11 @@
     </div>
 </dialog>
 
-<script src="src/calculations.js?v=231306e38592"></script>
+<script src="src/calculations.js?v=21c939090cbe"></script>
 <script src="src/motors.js?v=8bce5028d62a"></script>
-<script src="src/app.js?v=010ef7492458"></script>
-<script src="src/language.js?v=7b2b39f8b874"></script>
+<script src="src/props.js?v=d1a0b863ec88"></script>
+<script src="src/app.js?v=cfc02c42856d"></script>
+<script src="src/language.js?v=0366e56551fc"></script>
+<script src="src/manual.js?v=cc0c1d6e8d73"></script>
 </body>
 </html>

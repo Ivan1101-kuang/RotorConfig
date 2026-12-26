@@ -10,6 +10,48 @@ const phrases = `
 分析=Results
 選擇機型=Aircraft
 恢復預設=Reset
+裝上防撞框=Fit prop guards
+調整防撞框=Edit guards
+防撞框是照=The guards are made for
+吋槳做的= in propellers
+請縮小槳徑或取消防撞框=Use a smaller propeller or remove the guards
+機臂太短，四個框會重疊=The arms are too short and the hoops overlap
+請增加機臂長度或取消防撞框=Use longer arms or remove the guards
+防撞框模型載入失敗，請重新勾選=The guard model did not load. Tick the box again
+槳尖離框太近，建議縮小槳徑=Blade tips are too close to the hoops. Use a smaller propeller
+不含防撞框=Without guards
+防撞框只能減輕碰撞=Guards only soften impacts
+飛行時仍要與人保持距離=Still keep your distance from people
+防撞框與=Guards and
+防撞框=Prop guards
+槳尖距框=Tip to hoop
+槳太大=Propeller too large
+增重約=Adds about
+裝得下=Fits
+花飛動作會較遲鈍=slower in freestyle moves
+四框一體，約=All four hoops in one piece, about
+裝上後總重約=total with guards about
+加上防撞框後約=About
+估算以此計算=with guards. Estimates use this
+重量依外型和 PA12 尼龍估計=Weight estimated from the shape in PA12 nylon
+風阻與推力變化未計入=Drag and thrust changes are not included
+適合練習時使用=Good for practice
+裝上後會變重=Adds weight
+適合室內練習=Good for indoor practice
+預設=Default
+槳色=Prop color
+防撞框顏色=Guard color
+機身配色=Frame accent
+槳葉透明度=Blade transparency
+黑色=Black
+白色=White
+紅色=Red
+橘色=Orange
+黃色=Yellow
+綠色=Green
+藍色=Blue
+紫色=Purple
+粉色=Pink
 調整配置=Settings
 機臂與螺旋槳=Arms & props
 機臂=Arm
@@ -33,6 +75,9 @@ const phrases = `
 電池串數=Cells in series
 從真實馬達挑選=Select a motor
 原廠資料=Manufacturer data
+商品資料=Product page
+葉形參照=Blade shape based on
+已依目前設定調整=adjusted to the current settings
 值=value
 計算中=Calculating
 單顆電流上限=Max per motor
@@ -61,7 +106,7 @@ const phrases = `
 推力效率=Thrust efficiency
 全機重量=Total weight
 正在準備=Preparing
-可先調整配置與查看分析=Settings and results are available now.
+可先調整配置與查看分析=Settings and results are available now
 展示=Orbit
 俯視=Top
 側視=Side
@@ -481,6 +526,11 @@ phrases.push(
     ['槳 / KV 搭配','Prop / KV match'], ['旋翼智配 RotorConfig','RotorConfig'],
     ['葉片數','Blades'], ['槳尖','Tip'], ['項','items'], ['倍安全餘裕','× safety margin']
 );
+phrases.push(['檢查電池', 'Check battery'], ['其他提醒', 'More alerts']);
+phrases.push(['下載整機說明書', 'Download build manual'], ['正在製作說明書', 'Preparing manual'],
+    ['已準備下載說明書', 'Manual ready to download'], ['無法建立說明書', 'Could not create manual']);
+phrases.push(['若未自動下載，請點此儲存', 'If the download did not start, click to save the']);
+phrases.push(['請等機體模型載入完成後再下載', 'Wait for the aircraft model to load before downloading']);
 const english = new Map(phrases);
 const pattern = new RegExp([...english.keys()].sort((a,b) => b.length - a.length).join('|'), 'g');
 function translate(text) {
@@ -504,7 +554,7 @@ function setupLanguage() {
         const values = original.get(node) || {};
         const entry = values[key];
         const source = entry && current === entry.display ? entry.source : current;
-        if (!/[\u3400-\u9fff]/.test(source)) return;
+        if (!/[\u3400-\u9fff，]/.test(source)) return;
         const display = language === 'en' ? translate(source) : source;
         values[key] = { source, display };
         original.set(node, values);
