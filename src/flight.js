@@ -291,8 +291,9 @@ const FlightSim = (() => {
     }
 
     // One suggestion after a flight, from what happened to this build.
-    function advice({ crashes, state, craft, manual, config, noGps }) {
-        const left = charge(state, craft);
+    // A battery held at 100% says nothing about its size.
+    function advice({ crashes, state, craft, manual, config, noGps, endless }) {
+        const left = endless ? NaN : charge(state, craft);
         if (craft.ratio < 4) return '推重比偏低，爬升和煞車會比較慢。試著減輕重量或換更有力的馬達。';
         if (state.lowest < 0.88) return `最重的時候電壓掉了 ${Math.round((1 - state.lowest) * 100)}%。換低內阻電池，全油門會更有力。`;
         if (left < 0.25) return '電池快用完了。試試容量大一點的電池，但重量也會增加。';
@@ -323,6 +324,7 @@ const TestFlight = (() => {
     const worlds = {};
     let rules = GAME.race, map = FlightMaps.open, tricks = null, floor = null, reached = 0, touches = 0, total = 0;
     let world = null, course = [], craft, state, config, game = 'race', manual = false, guide = true, times = {};
+    let endless = false, helped = false;     // battery held at 100%: now, and at any time in this flight
     let phase = 'closed';        // closed, menu, countdown, flying, crashed, paused, done
     let resume = 'flying', request = 0, last = 0, behind = 0, clock = 0, wait = 0, nextGate = 0, crashes = 0, hudAt = 0, warned = false;
     let borrowed = null, firstPerson = false, viewHeading = 0, message = null;
@@ -343,17 +345,18 @@ const TestFlight = (() => {
             game = GAMES.includes(saved.game) ? saved.game : 'race';
             manual = saved.manual === true;
             guide = saved.guide !== false;
+            endless = saved.endless === true;
         } catch { /* Storage may be unavailable or damaged. */ }
     }
     function saveChoices() {
-        try { localStorage.setItem(TIMES_KEY, JSON.stringify({ times, game, manual, guide })); } catch { /* This visit only. */ }
+        try { localStorage.setItem(TIMES_KEY, JSON.stringify({ times, game, manual, guide, endless })); } catch { /* This visit only. */ }
     }
 
     // ----- Menu -----
     function problem() {
         const now = currentValidConfig();
         if (!now) return '請先修正配置裡的輸入錯誤。';
-        if (!renderer || contextLost || !droneGroup || modelLoaded !== 'procedural' || !rotorMounts.length) return '3D 模型還沒準備好，請稍後再試。';
+        if (!renderer || contextLost || !droneGroup || modelLoaded !== 'procedural' || modelLoadPending || !rotorMounts.length) return '3D 模型還沒準備好，請稍後再試。';
         const layout = currentLayout(now.sizeType);
         if (layout.clearanceMm <= 0) return '螺旋槳會互相打到，請先調整機臂或槳徑。';
         if (FlightSim.craftOf(now).ratio < 1.3) return '推力不足以起飛，請減輕重量或調整動力。';
@@ -371,11 +374,13 @@ const TestFlight = (() => {
     function menu() {
         giveBack();
         phase = 'menu';
+        pausePage(true);
         config = currentValidConfig();
         const trouble = problem();
         if (config) craft = FlightSim.craftOf(config);
         $('flightTitle').textContent = '試飛';
-        $('flightCraft').textContent = config ? `${NAMES[config.selectedPreset]}，${totalWeight(config)} g，推重比 ${craft.ratio.toFixed(1)}` : '';
+        $('flightCraft').textContent = config ? `${totalWeight(config)} g，推重比 ${craft.ratio.toFixed(1)}` : '';
+        $('craftName').textContent = NAMES[selectedPreset] ?? '';
         $('flightGps').checked = gps;
         $('flightGps').disabled = !config;
         $('game-' + game).checked = true;
@@ -395,12 +400,90 @@ const TestFlight = (() => {
         if (trouble) waitForModel();
     }
 
+    // The page behind the menu is out of sight, so its own 3D view rests.
+    function pausePage(rest) {
+        flightRunning = rest;
+        if (rest) clearInspection(); else onResize();
+        updateRenderingState();
+        if (rest && !turning) turning = requestAnimationFrame(turnCraft);
+    }
+
+    // The aircraft as it is set up now, turning in the menu. The page's renderer draws it in a corner
+    // of its own hidden canvas and the picture is copied from there, so no second one is needed.
+    let turning = 0, turned = 0.65, turnedAt = 0, table = null;
+    function turnCraft(now) {
+        turning = 0;
+        if (phase !== 'menu') return;
+        turning = requestAnimationFrame(turnCraft);
+        const canvas = $('craftModel'), { clientWidth: w, clientHeight: h } = canvas, source = renderer?.domElement;
+        const ready = config && source && !contextLost && droneGroup?.parent && !modelLoadPending && modelLoaded === 'procedural' && rotorMounts.length && w && h;
+        canvas.classList.toggle('waiting', !ready);
+        if (!ready) return;
+        if (!reducedMotion.matches) turned += Math.min(0.05, Math.max(0, (now - turnedAt) / 1000)) * 0.6;
+        turnedAt = now;
+
+        if (!table) {
+            table = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(26, 1, 0.1, 400) };
+            const sun = new THREE.DirectionalLight(0xfff2e0, 1.5);
+            sun.position.set(4, 9, 6);
+            table.scene.add(new THREE.HemisphereLight(0xffffff, 0x6a6090, 1.1), sun);
+        }
+        const { scene: stage, camera: view } = table, group = droneGroup, home = group.parent;
+        stage.environment = scene.environment;
+        // Far enough for the whole aircraft, whichever way it points.
+        const layout = currentLayout(config.sizeType), tilt = 0.42;
+        const reach = Math.max(...layout.corners.map(([x, z]) => Math.hypot(x, z))) + Math.max(layout.propRadius, (guardSpec(config)?.outer ?? 0) / 25.4);
+        const half = Math.max(reach * h / w, reach * Math.sin(tilt) + 2 * Math.cos(tilt)) * 1.04;
+        const away = half / Math.tan(view.fov * Math.PI / 360), middle = 1.7;
+        group.updateWorldMatrix(true, false);
+        view.aspect = w / h;
+        view.updateProjectionMatrix();
+        view.up.set(0, 1, 0).transformDirection(group.matrixWorld);
+        view.position.copy(group.localToWorld(new THREE.Vector3(Math.sin(turned) * Math.cos(tilt) * away, middle + Math.sin(tilt) * away, Math.cos(turned) * Math.cos(tilt) * away)));
+        view.lookAt(group.localToWorld(new THREE.Vector3(0, middle, 0)));
+
+        const sharp = Math.min(window.devicePixelRatio || 1, 2, source.width / w, source.height / h);
+        const width = Math.floor(w * sharp), height = Math.floor(h * sharp), ratio = renderer.getPixelRatio();
+        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+        const kept = { view: renderer.getViewport(new THREE.Vector4()), cut: renderer.getScissor(new THREE.Vector4()), test: renderer.getScissorTest(),
+            exposure: renderer.toneMappingExposure, clear: renderer.autoClear, overlay: rotorOverlay?.visible };
+        if (rotorOverlay) rotorOverlay.visible = false;
+        renderer.setViewport(0, 0, width / ratio, height / ratio);
+        renderer.setScissor(0, 0, width / ratio, height / ratio);
+        renderer.setScissorTest(true);
+        renderer.toneMappingExposure = 1.15;
+        renderer.autoClear = true;
+        stage.add(group);
+        renderer.render(stage, view);
+        home.add(group);
+        const g = canvas.getContext('2d');
+        g.clearRect(0, 0, width, height);
+        g.drawImage(source, 0, source.height - height, width, height, 0, 0, width, height);
+        renderer.setViewport(kept.view);
+        renderer.setScissor(kept.cut);
+        renderer.setScissorTest(kept.test);
+        renderer.toneMappingExposure = kept.exposure;
+        renderer.autoClear = kept.clear;
+        if (rotorOverlay) rotorOverlay.visible = kept.overlay;
+        if (performanceReadings.modelStart !== null) noteModelFrame(performance.now(), renderer.info.memory);
+    }
+
+    // The page keeps the changes made to each aircraft, so switching here brings them back too.
+    function stepCraft(step) {
+        const keys = Object.keys(NAMES), top = $('flightPanel').scrollTop;
+        selectAircraft(keys[(keys.indexOf(selectedPreset) + step + keys.length) % keys.length]);
+        menu();
+        if (modelLoadPending) show('flightProblem', false);      // only worth a message when it takes long
+        $('flightPanel').scrollTop = top;
+        $(step > 0 ? 'craftNext' : 'craftPrev').focus({ preventScroll: true });
+    }
+
     // The aircraft may still be loading when the menu opens.
     function waitForModel() {
         setTimeout(() => {
             if (phase !== 'menu') return;
             const trouble = problem();
-            if ($('flightProblem').dataset.text !== trouble) {
+            if ($('flightProblem').dataset.text !== trouble || $('flightProblem').hidden !== !trouble) {
                 $('flightProblem').dataset.text = $('flightProblem').textContent = trouble;
                 show('flightProblem', trouble);
                 $('flightStart').disabled = Boolean(trouble);
@@ -441,24 +524,11 @@ const TestFlight = (() => {
     let swiped = false, settling = 0;
     function showCard(smooth) {
         swiped = false;
-        showSteps();
         const card = $('game-' + game).parentElement, row = card.parentElement;
         row.scrollTo({ left: card.offsetLeft - row.offsetLeft - (row.clientWidth - card.offsetWidth) / 2,
             behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
     }
     function chooseGame(name) { game = name; describeGame(); saveChoices(); showCard(true); }
-    function showSteps() {
-        show('gamePrev', game !== GAMES[0]); show('gameNext', game !== GAMES[GAMES.length - 1]);
-    }
-    function stepGame(step) {
-        const name = GAMES[GAMES.indexOf(game) + step];
-        if (!name) return;
-        $('game-' + name).checked = true;
-        chooseGame(name);
-        // The button that was pressed goes away at the end of the row.
-        const pressed = $(step > 0 ? 'gameNext' : 'gamePrev');
-        if (pressed.hidden) $(step > 0 ? 'gamePrev' : 'gameNext').focus({ preventScroll: true });
-    }
     // Swiping to another picture chooses it, so the game in view is the one that starts.
     function bindCards() {
         const row = $('fieldCards');
@@ -472,10 +542,44 @@ const TestFlight = (() => {
                 const name = GAMES.reduce((a, b) => away(b) < away(a) ? b : a);
                 if (name === game) return;
                 $('game-' + name).checked = true;
-                game = name; describeGame(); saveChoices(); showSteps();
+                game = name; describeGame(); saveChoices();
             }, 140);
         }, { passive: true });
         window.addEventListener('resize', () => { if (phase === 'menu') showCard(false); });
+
+        // A mouse drags the pictures. Touch screens already scroll them.
+        let drag = null, snapping = 0;
+        row.addEventListener('dragstart', event => event.preventDefault());
+        row.addEventListener('pointerdown', event => {
+            if (event.pointerType === 'mouse' && event.button === 0) drag = { id: event.pointerId, x: event.clientX, left: row.scrollLeft, moved: false };
+        });
+        row.addEventListener('pointermove', event => {
+            if (!drag || event.pointerId !== drag.id) return;
+            const gone = event.clientX - drag.x;
+            if (!drag.moved) {
+                if (Math.abs(gone) < 6) return;
+                drag.moved = true;
+                swiped = false;
+                clearTimeout(snapping);
+                row.setPointerCapture(drag.id);      // also keeps the release from clicking a picture
+                row.classList.add('dragging');
+            }
+            row.scrollLeft = drag.left - gone;
+        });
+        const drop = event => {
+            if (!drag || event.pointerId !== drag.id) return;
+            const { moved, x } = drag, gone = event.clientX - x, width = $('game-race').parentElement.offsetWidth;
+            drag = null;
+            if (!moved) return;
+            // A short pull is enough for the next picture, a long one can pass several.
+            const steps = event.type === 'pointercancel' || Math.abs(gone) < 40 ? 0 : Math.sign(-gone) * Math.max(1, Math.round(Math.abs(gone) / width));
+            const name = GAMES[Math.max(0, Math.min(GAMES.length - 1, GAMES.indexOf(game) + steps))];
+            $('game-' + name).checked = true;
+            chooseGame(name);
+            snapping = setTimeout(() => row.classList.remove('dragging'), 600);
+        };
+        row.addEventListener('pointerup', drop);
+        row.addEventListener('pointercancel', drop);
     }
     function chooseGuide(on) { guide = on; saveChoices(); }
     function chooseMode(name) { manual = name === 'manual'; saveChoices(); menu(); $('mode-' + name).focus(); }
@@ -749,7 +853,9 @@ const TestFlight = (() => {
         tricks = game === 'trick' ? FlightMaps.trickster(map) : null;
         floor = game === 'paint' ? FlightMaps.floorOf(map) : null;
         if (floor) cleanFloor();
-        place(map.start, craft.batteryAh * (1 - (map.charge ?? 1)));
+        helped = endless;
+        paintEndless();
+        place(map.start, endless ? 0 : craft.batteryAh * (1 - (map.charge ?? 1)));
         world.course.visible = Boolean(rules.course);
         paintGates();
         show('flightPanel', false); show('flightHud', true);
@@ -836,6 +942,7 @@ const TestFlight = (() => {
                 behind -= STEP;
                 const from = [...state.p], bumps = state.bumps;
                 FlightSim.step(state, input, craft, { manual });
+                if (endless) state.used = 0;
                 if (game !== 'free') clock += STEP * 1000;
                 if (game === 'indoor' && state.bumps > bumps) { touches++; clock += 1000; say('碰撞，加 1 秒', 0.9); }
                 if (rules.course) checkGate(from);
@@ -939,6 +1046,22 @@ const TestFlight = (() => {
         phase = 'flying';
     }
 
+    // Holds the battery at 100%. Such a flight is not compared with the others, so it sets no record.
+    function toggleEndless() {
+        if (!['flying', 'countdown', 'crashed'].includes(phase)) return;
+        endless = !endless;
+        if (endless) {
+            helped = true;
+            state.used = 0;
+            if (warned) { warned = false; state.returning = false; }
+        }
+        paintEndless();
+        saveChoices();
+        say(!endless ? '電量恢復正常消耗' : rules.record ? '電量固定 100%，這次不列入紀錄' : '電量固定 100%', 2);
+        $('flightHud').focus();
+    }
+    function paintEndless() { $('fhEndless').setAttribute('aria-pressed', String(endless)); }
+
     function watchBattery() {
         const left = FlightSim.charge(state, craft);
         if (left < (map.charge ? 0.1 : 0.2) && !warned) {
@@ -963,20 +1086,20 @@ const TestFlight = (() => {
         const value = { race: Math.round(clock), indoor: Math.round(clock), trick: tricks?.score, paint: floor && Math.round(floor.share * 10) / 10,
             far: reached && map.pads[reached - 1].far + Math.min(left, 99) / 100 }[game];
         // Timed games count even when the battery ends first; courses and trips have to be finished.
-        const counts = rules.record && value > 0 && (done || Boolean(rules.limit));
+        const counts = rules.record && !helped && value > 0 && (done || Boolean(rules.limit));
         const best = counts && (!before || (rules.low ? value < before : value > before));
         if (best) { times[key] = value; saveChoices(); }
         $('flightTitle').textContent = !rules.record ? '試飛結束' : !done ? '電池用完了' : rules.limit ? '時間到' : game === 'far' ? '送達並返航' : '完成賽道';
         $('frTime').textContent = !rules.record ? '' : counts ? scoreText(value) : rules.course ? `${nextGate} / ${total}` : game === 'far' ? '沒有返航' : scoreText(value || 0);
         show('frTime', rules.record);
-        $('frBest').textContent = best ? !before ? '第一筆紀錄' : rules.low ? `新紀錄，快了 ${seconds(before - value)} s` : '新紀錄' : times[key] && rules.record ? `最佳 ${scoreText(times[key])}` : '';
+        $('frBest').textContent = best ? !before ? '第一筆紀錄' : rules.low ? `新紀錄，快了 ${seconds(before - value)} s` : '新紀錄' : helped && rules.record ? '電量固定 100%，不列入紀錄' : times[key] && rules.record ? `最佳 ${scoreText(times[key])}` : '';
         show('frBest', $('frBest').textContent);
         $('frClass').textContent = [rules.record && GAME_NAMES[game], NAMES[config.selectedPreset], !rules.noGps && (craft.gps ? '有 GPS' : '沒有 GPS'), manual ? '手動模式' : '新手模式'].filter(Boolean).join('，');
         $('frCrashes').textContent = String(crashes + touches);
         $('frSpeed').textContent = Math.round(state.topSpeed * 3.6) + ' km/h';
         $('frBattery').textContent = left + '%';
         $('frAdvice').textContent = game === 'far' && !done ? '這次電量不夠回來。試試近一點的站，或換容量大一點的電池。'
-            : FlightSim.advice({ crashes, state, craft, manual, config, noGps: rules.noGps });
+            : FlightSim.advice({ crashes, state, craft, manual, config, noGps: rules.noGps, endless: helped });
         panel('flightResult', 'flightAgain');
     }
 
@@ -1006,7 +1129,7 @@ const TestFlight = (() => {
     }
 
     function close() { if ($('flight').open) $('flight').close(); closed(); }
-    function closed() { if (phase === 'closed') return; phase = 'closed'; giveBack(); }
+    function closed() { if (phase === 'closed') return; phase = 'closed'; giveBack(); pausePage(false); }
 
     // ----- Drawing -----
     function draw(dt) {
@@ -1116,10 +1239,11 @@ const TestFlight = (() => {
         else if (event.code === 'KeyR') start();
         else if (event.code === 'KeyH') returnHome();
         else if (event.code === 'KeyF') flipNow();
+        else if (event.code === 'KeyB') toggleEndless();
         else if (event.code === 'KeyP') pause();
     }
     function keyUp(event) { keys.delete(event.code); }
-    function changeView() { firstPerson = !firstPerson; }
+    function changeView() { firstPerson = !firstPerson; $('flightHud').focus(); }
 
     function releaseInputs() {
         keys.clear();
@@ -1188,7 +1312,7 @@ const TestFlight = (() => {
     }
     document.addEventListener('DOMContentLoaded', setup);
 
-    return { open, close, start, menu, pause, unpause, returnHome, flipNow, changeView, chooseGame, stepGame, chooseGuide, chooseMode, chooseGps: chooseGpsHere,
+    return { open, close, start, menu, pause, unpause, returnHome, flipNow, toggleEndless, changeView, chooseGame, stepCraft, chooseGuide, chooseMode, chooseGps: chooseGpsHere,
         finish: () => finish(false), contextLost: () => { if (borrowed) { pause(); menu(); } },
         get debug() { return { phase, state, craft, clock, nextGate, crashes, keys, world, map, tricks, floor, reached, touches, advance, draw }; } };
 })();

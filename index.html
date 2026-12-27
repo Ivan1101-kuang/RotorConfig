@@ -7,13 +7,14 @@
     <title>旋翼智配 RotorConfig｜穿越機配置檢查與性能估算</title>
     <meta name="description" content="自組穿越機配置檢查。調整機架、馬達、電調與電池，在 3D 預覽配置並查看推重比、續航與壓降估算。">
     <meta name="theme-color" content="#100e19">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23100e19'/%3E%3Cpath d='M8 8l16 16M24 8L8 24' stroke='%23d2ff38' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E">
+    <link rel="icon" href="thumbnails/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="thumbnails/icon-180.png">
     <style>
         .icon { width: 18px; height: 18px; }
         .preset-card { min-width: 0; }
         :where(.preset-photo) { width: 100%; height: auto; }
     </style>
-    <link rel="stylesheet" href="src/site.css?v=15811a64e44e">
+    <link rel="stylesheet" href="src/site.css?v=56f41d26ac54">
 </head>
 <body>
     <svg class="icon-defs" aria-hidden="true" width="0" height="0">
@@ -47,7 +48,7 @@
     </svg>
 
 <header>
-    <h1><strong>RotorConfig</strong></h1><span class="tagline">穿越機配置檢查與性能估算</span>
+    <div class="brand"><img class="logo" src="thumbnails/logo.svg" width="44" height="40" alt=""><h1><strong>RotorConfig</strong></h1><span class="tagline">穿越機配置檢查與性能估算</span></div>
     <div class="end"><button type="button" id="languageToggle" class="btn" aria-label="Switch to Traditional Chinese">中文</button><span class="save-state" id="saveStatus" role="status">自動儲存</span><button type="button" class="btn" onclick="openLibrary()"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-compare"/></svg>配置管理與比較</button></div>
     <nav class="tabs" aria-label="頁面區段"><button type="button" data-panel="viewer" onclick="showMobilePanel('viewer')">3D 預覽</button><button type="button" data-panel="config" onclick="showMobilePanel('config')">配置</button><button type="button" data-panel="results" onclick="showMobilePanel('results')">分析</button></nav>
 </header>
@@ -457,15 +458,16 @@
             <dl class="fh-box" id="fhRace"><div><dt id="fhTimeLabel">時間</dt><dd id="fhTime">0.0</dd></div><div><dt id="fhCountLabel">圈圈</dt><dd id="fhGate"></dd></div><div id="fhTouches" hidden><dt>碰撞</dt><dd id="fhBumps">0</dd></div></dl>
             <dl class="fh-box" id="fhPower"><div><dt>電量</dt><dd><span id="fhBattery">100%</span> <small id="fhVolts"></small></dd></div><span class="fh-bar"><i id="fhBatteryBar"></i></span></dl>
         </div>
+        <button type="button" id="fhEndless" onclick="TestFlight.toggleEndless()" aria-pressed="false" aria-label="電量固定 100%" title="電量固定 100%（B）"><svg viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect x="1.5" y="2.5" width="24" height="15" rx="3"/><path d="M28.5 7.5v5M13.5 10C12 8 10.5 7 9 7a3 3 0 0 0 0 6c1.5 0 3-1 4.5-3S16.5 7 18 7a3 3 0 0 1 0 6c-1.5 0-3-1-4.5-3z"/></svg><span>固定 100%</span></button>
         <p id="fhMessage" role="status"></p>
         <div id="fhArrow" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M12 3 21 20 12 16 3 20z"/></svg></div>
         <div class="fh-side">
             <span class="fh-tag" id="fhMode"></span>
-            <button type="button" class="btn primary" id="fhFlip" onclick="TestFlight.flipNow()" hidden>翻滾</button>
-            <button type="button" class="btn" onclick="TestFlight.changeView()">視角</button>
-            <button type="button" class="btn" id="fhReturn" onclick="TestFlight.returnHome()">返航</button>
-            <button type="button" class="btn" id="fhFinish" onclick="TestFlight.finish()">結束</button>
-            <button type="button" class="btn" onclick="TestFlight.pause()">暫停飛行</button>
+            <button type="button" class="btn primary" id="fhFlip" onclick="TestFlight.flipNow()" hidden aria-label="翻滾" title="翻滾（F）"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.5 14.5A8 8 0 1 1 18 6.8M18.8 2.8v4.4h-4.4M8.6 14.2l6.8-4.4"/></svg></button>
+            <button type="button" class="btn" id="fhView" onclick="TestFlight.changeView()" aria-label="切換視角" title="切換視角（V）"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 8h3.7L9 5h6l1.8 3h3.7v11h-17z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
+            <button type="button" class="btn" id="fhReturn" onclick="TestFlight.returnHome()" aria-label="返航" title="返航（H）"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 11.5 12 4l8.5 7.5M6 10v10h12V10M10 20v-5.5h4V20"/></svg></button>
+            <button type="button" class="btn" id="fhFinish" onclick="TestFlight.finish()" aria-label="結束" title="結束"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 21V4h12.5l-3 4.25 3 4.25H6"/></svg></button>
+            <button type="button" class="btn" id="fhPause" onclick="TestFlight.pause()" aria-label="暫停飛行" title="暫停飛行（P）"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8.5 5v14M15.5 5v14"/></svg></button>
         </div>
         <dl class="fh-box" id="fhGps">
             <div><dt>速度</dt><dd><span id="fhSpeed">0</span> <small>km/h</small></dd></div>
@@ -476,9 +478,15 @@
         <div class="stick" id="stickRight" aria-hidden="true"><i></i><span>前後與左右</span></div>
     </div>
     <div id="flightPanel">
+        <button type="button" id="flightClose" onclick="TestFlight.close()" aria-label="回到配置" title="回到配置"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         <h2 id="flightTitle">試飛</h2>
         <div id="flightMenu">
-            <p class="muted" id="flightCraft"></p>
+            <div class="craft-pick" role="group" aria-label="選擇機型">
+                <button type="button" id="craftPrev" onclick="TestFlight.stepCraft(-1)" aria-label="上一台無人機" title="上一台無人機"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7"/></svg></button>
+                <canvas id="craftModel" class="waiting" aria-hidden="true"></canvas>
+                <p aria-live="polite"><b id="craftName"></b><span class="muted" id="flightCraft"></span></p>
+                <button type="button" id="craftNext" onclick="TestFlight.stepCraft(1)" aria-label="下一台無人機" title="下一台無人機"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
             <fieldset><legend class="field-label">玩法</legend>
                 <div class="game-stage">
                 <div class="field-cards" id="fieldCards">
@@ -489,8 +497,6 @@
                     <label class="field-card"><input type="radio" name="flightGame" id="game-paint" onchange="TestFlight.chooseGame('paint')"><img src="thumbnails/field-paint.webp" width="720" height="450" alt=""><span><b>墨水塗地</b><small>低空飛過就會染色，60 秒比面積</small></span></label>
                     <label class="field-card"><input type="radio" name="flightGame" id="game-free" onchange="TestFlight.chooseGame('free')"><img src="thumbnails/field-free.webp" width="720" height="450" alt=""><span><b>自由試飛</b><small>不計時，慢慢熟悉手感</small></span></label>
                 </div>
-                    <button type="button" class="field-step" id="gamePrev" onclick="TestFlight.stepGame(-1)" aria-label="上一個玩法" title="上一個玩法"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7"/></svg></button>
-                    <button type="button" class="field-step" id="gameNext" onclick="TestFlight.stepGame(1)" aria-label="下一個玩法" title="下一個玩法"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7"/></svg></button>
                 </div>
             </fieldset>
             <fieldset><legend class="field-label">操控模式</legend>
@@ -506,7 +512,7 @@
                 <p class="help" id="flightGpsInfo"></p>
             </div>
             <p class="danger" id="flightProblem" role="alert" hidden></p>
-            <div class="actions"><button type="button" class="btn primary" id="flightStart" onclick="TestFlight.start()">開始</button><button type="button" class="btn" id="flightClose" onclick="TestFlight.close()">回到配置</button></div>
+            <div class="actions"><button type="button" class="btn primary" id="flightStart" onclick="TestFlight.start()">開始</button></div>
             <details class="acc" id="flightKeys"><summary><b>操作方式</b></summary>
                 <dl class="key-list">
                     <div><dt><kbd>W</kbd> <kbd>S</kbd></dt><dd>上升、下降</dd></div>
@@ -516,6 +522,7 @@
                     <div><dt><kbd>F</kbd></dt><dd>翻滾，配合方向鍵選方向，新手模式的花式挑戰和自由試飛</dd></div>
                     <div><dt><kbd>V</kbd></dt><dd>切換視角</dd></div>
                     <div><dt><kbd>H</kbd></dt><dd>自動返航，自由試飛或遠航送達，且有 GPS</dd></div>
+                    <div><dt><kbd>B</kbd></dt><dd>電量固定 100%，開啟過的飛行不列入紀錄</dd></div>
                     <div><dt><kbd>R</kbd></dt><dd>重新開始</dd></div>
                     <div><dt><kbd>Esc</kbd></dt><dd>暫停飛行</dd></div>
                 </dl>
@@ -528,7 +535,12 @@
             <p class="help">推力、壓降和耗電取自配置估算，風阻與操控為遊戲設定，不代表實機表現。</p>
         </div>
         <div id="flightPause" hidden>
-            <div class="actions"><button type="button" class="btn primary" id="flightResume" onclick="TestFlight.unpause()">繼續</button><button type="button" class="btn" onclick="TestFlight.start()">重新開始</button><button type="button" class="btn" onclick="TestFlight.menu()">試飛設定</button><button type="button" class="btn" onclick="TestFlight.close()">回到配置</button></div>
+            <div class="actions icon-row">
+                <button type="button" class="btn primary" id="flightResume" onclick="TestFlight.unpause()" aria-label="繼續" title="繼續"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 5l11 7-11 7z"/></svg></button>
+                <button type="button" class="btn" onclick="TestFlight.start()" aria-label="重新開始" title="重新開始"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 3.5v4.5H9"/></svg></button>
+                <button type="button" class="btn" onclick="TestFlight.menu()" aria-label="試飛設定" title="試飛設定"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/></svg></button>
+                <button type="button" class="btn" onclick="TestFlight.close()" aria-label="回到配置" title="回到配置"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></button>
+            </div>
         </div>
         <div id="flightResult" hidden>
             <p class="fr-time" id="frTime"></p>
@@ -536,7 +548,11 @@
             <p class="muted" id="frClass"></p>
             <dl class="data"><div><dt>碰撞</dt><dd id="frCrashes"></dd></div><div><dt>最高速度</dt><dd id="frSpeed"></dd></div><div><dt>剩餘電量</dt><dd id="frBattery"></dd></div></dl>
             <p id="frAdvice"></p>
-            <div class="actions"><button type="button" class="btn primary" id="flightAgain" onclick="TestFlight.start()">再飛一次</button><button type="button" class="btn" onclick="TestFlight.menu()">試飛設定</button><button type="button" class="btn" onclick="TestFlight.close()">調整配置</button></div>
+            <div class="actions icon-row">
+                <button type="button" class="btn primary" id="flightAgain" onclick="TestFlight.start()" aria-label="再飛一次" title="再飛一次"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5M4.5 3.5v4.5H9"/></svg></button>
+                <button type="button" class="btn" onclick="TestFlight.menu()" aria-label="試飛設定" title="試飛設定"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.6"/><circle cx="9" cy="17" r="2.6"/></svg></button>
+                <button type="button" class="btn" onclick="TestFlight.close()" aria-label="回到配置" title="回到配置"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></button>
+            </div>
         </div>
     </div>
 </dialog>
@@ -573,8 +589,8 @@
 <script src="src/props.js?v=d1a0b863ec88"></script>
 <script src="src/app.js?v=73ee3f1759e2"></script>
 <script src="src/flight-maps.js?v=619418b2837b"></script>
-<script src="src/flight.js?v=e38fd7b63572"></script>
-<script src="src/language.js?v=4aef79142a2d"></script>
-<script src="src/manual.js?v=097eedbb073f"></script>
+<script src="src/flight.js?v=f4c582e00eb2"></script>
+<script src="src/language.js?v=d686701bd2d1"></script>
+<script src="src/manual.js?v=0644d794149b"></script>
 </body>
 </html>
