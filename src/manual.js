@@ -246,7 +246,7 @@ function buildManualPages(config, checks, photo, englishMode) {
         results.text(label(m, translate(m)), 94, y + 15, 9.5, '#57536b', 500, 463);
     });
     results.text(label('槳尖間距依機架尺寸計算。機身干涉僅檢查已載入模型的可辨識零件外框。', 'Tip clearance uses frame dimensions. Body checks cover identified bounds on the loaded model only.'), 38, 731, 10);
-    results.text(label('續航假設保留 20% 電量。推力依輸入效率換算，實際結果受零件與飛行條件影響。', 'Flight time assumes a 20% reserve. Thrust uses the entered efficiency. Actual results vary.'), 38, 751, 10);
+    results.text(label('續航假設保留 20% 電量。推力依馬達轉速、槳和輸入效率推算，實際結果受零件與飛行條件影響。', 'Flight time assumes a 20% reserve. Thrust uses motor speed, propeller and the entered efficiency. Actual results vary.'), 38, 751, 10);
     results.text(label('此文件為配置估算，未經實體試裝或試飛驗證。', 'Estimates only. Physical fit and flight performance have not been verified.'), 38, 771, 10);
     return [page.canvas, results.canvas];
 }
