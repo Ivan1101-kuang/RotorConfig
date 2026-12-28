@@ -231,7 +231,10 @@ const FlightSim = (() => {
         }
         for (const pillar of [...map.pillars, ...map.posts]) {
             const dx = state.p[0] - pillar.x, dz = state.p[2] - pillar.z, far = Math.hypot(dx, dz) || 1e-6;
-            if (state.p[1] < pillar.height && far < pillar.radius + reach) bump(state, craft, [dx / far, 0, dz / far], pillar.radius + reach - far, pillar.radius < 0.1 ? 'gate' : 'pillar');
+            const side = pillar.radius + reach - far, below = pillar.y ? state.p[1] - pillar.y + 0.045 : Infinity;       // a tank on legs has an underside
+            if (state.p[1] >= pillar.height || side <= 0 || below <= 0) continue;
+            if (below < side) bump(state, craft, [0, -1, 0], below, 'pillar');
+            else bump(state, craft, [dx / far, 0, dz / far], side, pillar.radius < 0.1 ? 'gate' : 'pillar');
         }
         for (const block of map.blocks) {
             const dx = state.p[0] - block.x, dz = state.p[2] - block.z;
@@ -640,62 +643,10 @@ const TestFlight = (() => {
         renderer.setSize(w, h);
     }
 
-    // ----- World: plain shapes in the colours of the page -----
-    function paint(width, height, draw) {
-        const canvas = document.createElement('canvas');
-        canvas.width = width; canvas.height = height;
-        draw(canvas.getContext('2d'));
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.encoding = THREE.sRGBEncoding;
-        return texture;
-    }
-
-    // haze: the sky at the horizon as it ends up on screen, since fog is added after the colours are converted.
-    const SKIES = {
-        open: { stops: ['#2c2352', '#5a4391', '#8f74c2', '#a58bd0'], haze: '#bda6d5', near: 45, far: 190 },
-        tricks: { stops: ['#4a2468', '#a8437a', '#f07f62', '#ffb98a'], haze: '#eaccad', near: 50, far: 200 },
-        far: { stops: ['#2a4a9e', '#5088d8', '#8fc0ec', '#bfe0f2'], haze: '#d1dde2', near: 120, far: 640 },
-        indoor: { stops: ['#e9e2f5', '#e9e2f5', '#e9e2f5', '#e9e2f5'], haze: '#e0dee3', near: 40, far: 90 },
-        arena: { stops: ['#152a4a', '#1f5a78', '#3f9aa0', '#7cc9b8'], haze: '#a7d4ca', near: 40, far: 170 }
-    };
+    // ----- World: the surroundings come from flight-scenery.js, the rings and marks are made here -----
     function buildWorld(map) {
-        const space = new THREE.Scene(), look = SKIES[map.name], inside = Boolean(map.ceiling);
-        space.fog = new THREE.Fog(new THREE.Color(look.haze), look.near, look.far);
-        const sky = paint(4, 256, g => {
-            const fade = g.createLinearGradient(0, 0, 0, 256);
-            for (const [at, color] of [0, 0.3, 0.44, 0.495, 1].map((at, i) => [at, look.stops[Math.min(i, 3)]])) fade.addColorStop(at, color);
-            g.fillStyle = fade; g.fillRect(0, 0, 4, 256);
-        });
-        // Follows the camera and is drawn first, so far things are never behind it.
-        const dome = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 24), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false, depthWrite: false }));
-        dome.renderOrder = -1;
-        space.add(dome);
-        space.add(new THREE.HemisphereLight(0xe9e2ff, 0x4a4560, 0.85));
-        const sun = new THREE.DirectionalLight(0xfff3dc, 1.5);
-        sun.castShadow = true;
-        sun.shadow.mapSize.set(1024, 1024);
-        Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 40 });
-        sun.shadow.radius = 3; sun.shadow.normalBias = 0.01;
-        space.add(sun, sun.target);
-
-        const ground = paint(512, 512, g => {
-            if (inside) {       // floorboards
-                for (let i = 0; i < 8; i++) {
-                    g.fillStyle = ['#8a6f92', '#806688', '#93789a', '#7a6183'][i % 4]; g.fillRect(0, i * 64, 512, 62);
-                    g.fillStyle = '#5f4b68'; g.fillRect(0, i * 64 + 62, 512, 2); g.fillRect((i * 197) % 512, i * 64, 3, 62);
-                }
-                return;
-            }
-            g.fillStyle = '#3b3650'; g.fillRect(0, 0, 512, 512);
-            g.fillStyle = '#423c5a'; g.fillRect(0, 0, 256, 256); g.fillRect(256, 256, 256, 256);
-            g.strokeStyle = '#6a6188'; g.lineWidth = 4; g.strokeRect(0, 0, 512, 512);
-            g.strokeStyle = '#544c70'; g.lineWidth = 2;
-            g.beginPath(); g.moveTo(256, 0); g.lineTo(256, 512); g.moveTo(0, 256); g.lineTo(512, 256); g.stroke();
-        });
-        ground.wrapS = ground.wrapT = THREE.RepeatWrapping;
-        const wide = map.name === 'far' ? 2000 : inside ? 24 : 400;
-        ground.repeat.set(wide / 4, wide / 4);
-        ground.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        const space = new THREE.Scene(), inside = Boolean(map.ceiling);
+        const { dome, sun } = FlightScenery.dress(map, space);
         const flat = (geometry, material, x, z, y = 0) => {
             const mesh = new THREE.Mesh(geometry, material);
             mesh.rotation.x = -Math.PI / 2;
@@ -704,55 +655,10 @@ const TestFlight = (() => {
             space.add(mesh);
             return mesh;
         };
-        flat(new THREE.PlaneGeometry(wide, wide), new THREE.MeshLambertMaterial({ map: ground }), 0, map.name === 'far' ? 400 : 0);
         const paintOf = hex => new THREE.MeshLambertMaterial({ color: new THREE.Color(hex).convertSRGBToLinear() });
-        const colors = ['#8259d2', '#c8e63a', '#ff9159', '#64baff', '#ff78bc'].map(paintOf);
-        // Splashes of paint on the ground, always in the same places.
-        for (let i = 0; i < (inside || map.name === 'arena' ? 0 : map.name === 'far' ? 90 : 34); i++) {
-            const turn = i * 2.4, far = 8 + i * 2, along = map.name === 'far';
-            const x = along ? (i * 37 % 90) - 45 : Math.cos(turn) * far, z = along ? i * 10 - 20 : Math.sin(turn) * far, size = 0.8 + (i * 7 % 5) * 0.55;
-            flat(new THREE.CircleGeometry(size, 28), colors[i % 2], x, z, 0.012 + i * 0.0005);
-            flat(new THREE.CircleGeometry(size * 0.3, 18), colors[i % 2], x + size * 1.25, z + size * 0.5, 0.012);
-        }
-        flat(new THREE.RingGeometry(1.1, 1.3, 40), colors[1], map.start.x, map.start.z, 0.05).visible = !inside;
-        if (map.field) flat(new THREE.RingGeometry(map.field, map.field + 0.5, 96), colors[2], 0, 0, 0.05);
+        flat(new THREE.RingGeometry(1.1, 1.3, 40), paintOf('#d2ff38'), map.start.x, map.start.z, 0.05).visible = !inside;
 
         const dark = paintOf('#2a2540');
-        map.pillars.forEach(({ x, z, radius, height }, i) => {
-            const pillar = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 28), colors[i % 5]);
-            pillar.position.set(x, height / 2, z);
-            pillar.receiveShadow = true;
-            space.add(pillar);
-            if (radius >= 0.8) flat(new THREE.RingGeometry(0.62, 0.74, 32), dark, x, z, height + 0.01);      // flat top, marked as a place to land
-        });
-        map.blocks.forEach(({ x, z, w, d, height }, i) => {
-            const block = new THREE.Mesh(new THREE.BoxGeometry(w, height, d), colors[(i + 2) % 5]);
-            block.position.set(x, height / 2, z);
-            const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.35, d + 0.04), dark);
-            band.position.set(x, height / 2, z);
-            block.receiveShadow = true;
-            space.add(block, band);
-            flat(new THREE.RingGeometry(0.72, 0.86, 32), dark, x, z, height + 0.01);
-        });
-
-        // Walls and furniture
-        const shades = inside ? ['#cfc4e6', '#c98f5e', '#d9a66b', '#6f8fe0', '#9a6b4c', '#5d4a3c'].map(paintOf) : colors;
-        for (const { x, z, w, d, y, height, look } of map.boxes) {
-            const box = new THREE.Mesh(new THREE.BoxGeometry(w, height - y, d), shades[look % shades.length]);
-            box.position.set(x, (y + height) / 2, z);     // no shadow map: its small area would show on the walls
-            space.add(box);
-        }
-        if (inside) {
-            const roof = new THREE.Mesh(new THREE.PlaneGeometry(19, 13), paintOf('#efeaf8'));
-            roof.rotation.x = Math.PI / 2;
-            roof.position.y = map.ceiling;
-            space.add(roof);
-            for (const x of [-6, 0, 6]) {
-                const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 28), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
-                lamp.position.set(x, map.ceiling - 0.03, 0);
-                space.add(lamp);
-            }
-        }
         // Bright frames around the holes and bands on the poles that score.
         const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color('#d2ff38').convertSRGBToLinear(), toneMapped: false });
         for (const { x, z, heading, half, low, high } of map.gaps ?? []) {
@@ -790,7 +696,7 @@ const TestFlight = (() => {
             texture.encoding = THREE.sRGBEncoding;
             texture.anisotropy = 4;
             flat(new THREE.PlaneGeometry(map.size, map.size), new THREE.MeshLambertMaterial({ map: texture }), 0, 0, 0.02);
-            for (const [x, z, w, d] of [[0, -half, map.size, 0.3], [0, half, map.size, 0.3], [-half, 0, 0.3, map.size], [half, 0, 0.3, map.size]]) flat(new THREE.PlaneGeometry(w, d), colors[2], x, z, 0.04);
+            for (const [x, z, w, d] of [[0, -half, map.size, 0.3], [0, half, map.size, 0.3], [-half, 0, 0.3, map.size], [half, 0, 0.3, map.size]]) flat(new THREE.PlaneGeometry(w, d), paintOf('#ff9159'), x, z, 0.04);
             canvas = { g: canvas.getContext('2d'), texture, scale: 1024 / map.size, half, last: null };
         }
 
@@ -998,9 +904,7 @@ const TestFlight = (() => {
 
     function cleanFloor() {
         const { g, texture } = world.canvas;
-        g.fillStyle = '#cbc3e2'; g.fillRect(0, 0, 1024, 1024);
-        g.strokeStyle = '#b3a9d0'; g.lineWidth = 2;
-        for (let i = 0; i <= 18; i++) { const at = i * 1024 / 18; g.beginPath(); g.moveTo(at, 0); g.lineTo(at, 1024); g.moveTo(0, at); g.lineTo(1024, at); g.stroke(); }
+        FlightScenery.courtFloor(g);
         world.canvas.last = null;
         texture.needsUpdate = true;
     }

@@ -42,7 +42,15 @@ const FlightMaps = (() => {
     for (let i = 0; i < 46; i++) {
         const x = (i * 47 % 121) - 60, z = 26 + i * 18, room = 9;
         if ([far.start, ...pads].some(pad => Math.hypot(pad.x - x, pad.z - z) < room)) continue;
-        if (i % 3) far.pillars.push(pillar(x, z, 1.4 + i % 4 * 0.5, 7 + i * 5 % 18));
+        if (i % 3) {
+            const tower = pillar(x, z, 1.4 + i % 4 * 0.5, 7 + i * 5 % 18), { radius, height } = tower, wide = radius > 2;
+            // Wide and tall is a water tower: a tank on legs that can be flown under.
+            if (wide && height >= 14) {
+                const y = height - radius * 1.8;
+                far.pillars.push({ ...tower, y, kind: 'water' }, { ...pillar(x, z, 0.32, y), kind: 'leg' });
+                for (let n = 0; n < 6; n++) far.pillars.push({ ...pillar(x + Math.cos(n / 3 * Math.PI) * radius * 0.86, z + Math.sin(n / 3 * Math.PI) * radius * 0.86, 0.16, y), kind: 'leg' });
+            } else far.pillars.push({ ...tower, kind: wide ? 'tank' : height >= 14 ? 'chimney' : 'silo' });
+        }
         else far.blocks.push(block(x, z, 6 + i % 5, 5 + i % 4, 3 + i % 5));
     }
 
@@ -58,7 +66,7 @@ const FlightMaps = (() => {
             // Cardboard boxes
             box(5.1, 0, 1.2, 1.1, 0, 2, 2), box(7.7, 0, 1.2, 1.1, 0, 1.3, 2), box(7.6, 0.1, 0.8, 0.8, 1.3, 1.9, 2), box(8.3, -5.3, 1.2, 1.2, 0, 1, 2), box(8.2, 5.3, 1, 1, 0, 0.8, 2),
             // Sofa
-            box(0, 4, 2.2, 1, 0, 0.55, 3), box(0, 5.4, 2.2, 0.3, 0, 1, 3),
+            box(0, 4, 2.2, 1, 0, 0.55, 3), box(0, 4.62, 2.2, 0.24, 0, 0.95, 3), box(-1.19, 4.12, 0.18, 1.24, 0, 0.7, 3), box(1.19, 4.12, 0.18, 1.24, 0, 0.7, 3),
             // Bookcase with an opening
             box(-8.0, 0.2, 2, 0.4, 0, 2.3, 4), box(-4.7, 0.2, 1.4, 0.4, 0, 2.3, 4), box(-6.2, 0.2, 1.6, 0.4, 0, 0.45, 4), box(-6.2, 0.2, 1.6, 0.4, 2.05, 2.3, 4),
             box(-8.3, 5.2, 1.1, 1.1, 0, 0.7, 1)] };
