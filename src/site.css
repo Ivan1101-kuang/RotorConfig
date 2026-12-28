@@ -971,6 +971,7 @@ html:has(#flight[open]) { overflow: hidden; }
 #flightPanel .actions .btn { flex: 1 1 auto; min-height: 44px; }
 #flightPanel .icon-row .btn { flex: 1 1 0; min-height: 56px; display: grid; place-items: center; padding: 0; }
 .choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.choice-row.three { grid-template-columns: repeat(3, 1fr); }
 .choice { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 2px solid #484257; border-radius: 10px; background: #2a2639; cursor: pointer; }
 .choice:has(input:checked) { border-color: var(--accent); }
 .choice:has(input:focus-visible) { outline: 2px solid var(--accent-t); outline-offset: 2px; }
@@ -1025,6 +1026,11 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 .fh-box dd { font: 700 22px/1.2 var(--readout); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fh-box small { font-size: 13px; font-weight: 600; color: var(--t2); }
 #fhTime { min-width: 3.2ch; }
+#fhMap { flex-direction: column; gap: 4px; padding: 6px 6px 7px; }
+#fhMap[hidden] { display: none; }
+#fhMap canvas { display: block; width: 148px; height: 148px; border-radius: 6px; }
+#fhMap p { display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 0 4px; color: #fff; font-size: 13px; line-height: 1.4; }
+#fhMap b { color: var(--accent-t); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #fhPower { flex-direction: column; gap: 6px; margin-left: auto; min-width: 148px; }
 .fh-bar { height: 6px; border-radius: 3px; background: #484257; overflow: hidden; }
 .fh-bar i { display: block; height: 100%; background: var(--ok); transform-origin: left; }
@@ -1033,7 +1039,12 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 #fhGps { position: absolute; left: 14px; bottom: 14px; pointer-events: none; }
 #fhGps dd > span { display: inline-block; min-width: 2ch; }
 #fhCompass { width: 16px; height: 16px; margin-right: 6px; fill: var(--accent); vertical-align: -1px; }
-.fh-side { position: absolute; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; }
+/* One button beside the battery. The others unfold from it: to the left, or downwards on a narrow screen. */
+.fh-side { position: absolute; top: 14px; right: 174px; display: flex; flex-direction: row-reverse; align-items: center; gap: 8px; pointer-events: none; z-index: 1; }
+.fh-side .btn { pointer-events: auto; }
+.fh-side:not([data-open]) > :not(#fhMore, [data-stay]) { display: none; }
+#fhMore .cross, #fhMore[aria-expanded="true"] .lines { display: none; }
+#fhMore[aria-expanded="true"] .cross { display: inline; }
 .fh-side .btn { width: 48px; min-height: 48px; display: grid; place-items: center; padding: 0; border-radius: 10px; background: #181524e6; }
 .fh-side .btn[hidden] { display: none; }
 .fh-side svg, .icon-row svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -1046,7 +1057,7 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 #fhEndless[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #171524; }
 #fhEndless:focus-visible, .fh-side .btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .fh-side #fhFlip { background: var(--accent); color: #171524; }
-.fh-tag { padding: 4px 10px; border-radius: 8px; background: #181524e6; color: var(--accent-t); font-weight: 700; }
+.fh-tag { order: 9; padding: 4px 10px; border-radius: 8px; background: #181524e6; color: var(--accent-t); font-weight: 700; }
 #fhMessage { position: absolute; top: 22%; left: 16px; right: 16px; text-align: center; font-size: 30px; line-height: 1.2; font-weight: 850; pointer-events: none;
     color: #fff; text-shadow: 0 2px 0 #100e19, 0 0 14px #100e19; }
 #fhArrow { position: absolute; top: 50%; left: 50%; width: 38px; height: 38px; pointer-events: none; }
@@ -1057,23 +1068,30 @@ kbd { display: inline-block; min-width: 24px; padding: 1px 6px; border: 1px soli
 #stickLeft { left: 20px; }
 #stickRight { right: 20px; }
 #flight[data-touch] .stick { display: block; }
-#flight[data-touch] .fh-side { top: 92px; right: 78px; bottom: auto; flex-wrap: wrap; justify-content: flex-end; left: 14px; }
 #flight[data-touch] #fhPower { min-width: 118px; }
 #flight[data-touch] #fhEndless { width: 48px; min-width: 0; min-height: 48px; padding: 0; }
 #flight[data-touch] #fhEndless span { display: none; }
-#flight[data-touch] #fhGps { bottom: auto; top: 148px; padding: 6px 12px; gap: 12px; }
+#flight[data-touch] .fh-side { right: 144px; }
+#flight[data-touch] #fhGps { bottom: auto; top: 92px; padding: 6px 12px; gap: 12px; }
 #flight[data-touch] #fhGps dd { font-size: 17px; }
+#flight[data-touch] #fhMap canvas { width: 104px; height: 104px; }
+#flight[data-touch] #fhMap p { justify-content: center; font-size: 12px; }
+#flight[data-touch] #fhPlace { display: none; }
+#flight[data-touch] .fh-top:has(#fhMap:not([hidden])) ~ #fhGps { top: 162px; }
+@media (max-width: 599px) {
+    .fh-side, #flight[data-touch] .fh-side { top: 92px; right: 70px; flex-direction: column; align-items: flex-end; }
+    #fhEndless { width: 48px; min-width: 0; min-height: 48px; padding: 0; }
+    #fhEndless span { display: none; }
+}
 @media (max-width: 420px) {
     .fh-box { gap: 12px; padding: 7px 10px; }
-    .fh-side { gap: 6px; }
-    .fh-tag { display: none; }
     #flight[data-touch] #fhMessage { top: 27%; }
 }
 @media (max-height: 480px) {
     #fhMessage { top: 12%; }
     .stick { width: 116px; height: 116px; bottom: 14px; }
-    #flight[data-touch] .fh-side { top: 14px; left: auto; right: 160px; flex-wrap: nowrap; }
     #flight[data-touch] #fhGps { top: 78px; }
+    #flight[data-touch] .fh-top:has(#fhMap:not([hidden])) ~ #fhGps { top: 162px; }
     #flight[data-touch] #fhMessage { top: 74px; font-size: 24px; }
 }
 /* Test flight button: a splash of paint above the thrust ratio. */

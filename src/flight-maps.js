@@ -149,5 +149,5 @@ const FlightMaps = (() => {
         };
     }
 
-    return { open, tricks, far, indoor, arena, trickster, floorOf, through, sprayRadius };
+    return { open, get free() { return FlightWorld.map; }, tricks, far, indoor, arena, trickster, floorOf, through, sprayRadius };
 })();

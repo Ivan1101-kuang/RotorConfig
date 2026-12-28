@@ -78,6 +78,7 @@ const FlightSim = (() => {
         const idle = Math.abs(input.pitch) + Math.abs(input.roll) < 0.04;
 
         let want, thrust;
+        if (!state.returning) state.high = undefined;
         if (state.returning && (!idle || Math.abs(input.lift) > 0.3)) state.returning = false;   // the pilot takes over
         if (manual && !state.returning) {
             const top = 9.5;
@@ -90,11 +91,11 @@ const FlightSim = (() => {
             const hold = state.hold;
             if (state.returning) {
                 const dx = state.home.x - p[0], dz = state.home.z - p[2], far = Math.hypot(dx, dz);
-                const high = map.cruise ?? 9;
-                const pace = Math.min(map.cruise ? 12 : 8, far * 0.7), climb = far > 3 && p[1] < high - (map.cruise ? 2 : 0);
+                const high = map.near ? state.high ??= Math.min(map.cruise, wayTop(map, p, state.home) + 8) : map.cruise ?? 9;
+                const pace = Math.min(map.homePace ?? (map.cruise ? 12 : 8), map.homePace ? far * 0.35 + Math.min(far, 6) * 0.5 : far * 0.7), climb = far > 3 && p[1] < high - (map.cruise ? 2 : 0);
                 const vx = far && !climb ? dx / far * pace : 0, vz = far && !climb ? dz / far * pace : 0;
                 lean = leanFor((vx - v[0]) * 1.4, (vz - v[2]) * 1.4, heading, limit);
-                lift = climb ? 4 : far > 1.2 ? clamp((high - p[1]) * 1.2, -2, 4) : -Math.max(0.5, Math.min(map.cruise ? 5 : 2.5, p[1] * 0.6));
+                lift = climb ? 4 : far > (map.homePace ? 2 : 1.2) ? clamp((high - p[1]) * 1.2, -2, 4) : -Math.max(0.5, Math.min(map.cruise ? 5 : 2.5, p[1] * 0.6));
             } else if (map.pace) {
                 // Indoors the stick sets a walking speed, and letting go brakes.
                 const pace = map.pace * clamp(0.75 + craft.ratio * 0.05, 0.8, 1.2), s = Math.sin(heading), c = Math.cos(heading);
@@ -146,7 +147,8 @@ const FlightSim = (() => {
             const over = p[i] - clamp(p[i], low, high);
             if (over) v[i] -= (over * 6 + v[i] * 1.5) * dt;
         }
-        if (p[1] > 45) v[1] -= (p[1] - 45) * 3 * dt;
+        const roof = map.top ?? 45;
+        if (p[1] > roof) v[1] -= (p[1] - roof) * 3 * dt;
         const from = p[1];
         for (let i = 0; i < 3; i++) p[i] += v[i] * dt;
 
@@ -182,22 +184,51 @@ const FlightSim = (() => {
         return Math.min(most, weight * (up[1] > 0.5 ? 0.9 : 0.05));
     }
 
+    // Hills are only in the open world; water counts as a surface there.
+    const groundAt = (map, x, z) => map.ground ? Math.max(map.ground(x, z), map.water) : 0;
+    function slopeAt(map, x, z) {
+        if (!map.ground) return [0, 1, 0];
+        const a = groundAt(map, x + 0.5, z) - groundAt(map, x - 0.5, z), b = groundAt(map, x, z + 0.5) - groundAt(map, x, z - 0.5), size = Math.hypot(a, 1, b);
+        return [-a / size, 1 / size, -b / size];
+    }
+
+    // Highest thing on the straight way from a to home, with some room to both sides.
+    function wayTop(map, [ax, , az], home) {
+        const long = Math.hypot(home.x - ax, home.z - az), room = 9;
+        let top = 0;
+        for (let at = 0; at <= long + 6; at += 6) {
+            const t = Math.min(1, at / (long || 1)), x = ax + (home.x - ax) * t, z = az + (home.z - az) * t, { pillars, boxes } = map.near(x, z);
+            top = Math.max(top, map.ground(x, z));
+            for (const one of pillars) if (Math.hypot(one.x - x, one.z - z) < one.radius + room) top = Math.max(top, one.height);
+            for (const one of boxes) if (Math.abs(one.x - x) < one.w / 2 + room && Math.abs(one.z - z) < one.d / 2 + room) top = Math.max(top, one.height);
+        }
+        return top;
+    }
+
     // Height of whatever is under the middle of the aircraft: the ground, or the top of a pillar or block it is above.
-    function surfaceUnder([x, , z], height, map = open) {
-        const under = [...map.pillars.filter(pillar => Math.hypot(x - pillar.x, z - pillar.z) <= pillar.radius),
-            ...[...map.blocks, ...map.boxes].filter(block => Math.abs(x - block.x) <= block.w / 2 && Math.abs(z - block.z) <= block.d / 2)];
-        return Math.max(0, ...under.map(thing => thing.height).filter(top => height >= top));
+    function surfaceUnder([x, , z], height, map = open, time = -1) {
+        const { pillars, blocks, boxes } = map.near ? map.near(x, z) : map;
+        const under = [...pillars.filter(pillar => Math.hypot(x - pillar.x, z - pillar.z) <= pillar.radius),
+            ...[...blocks, ...boxes, ...(time >= 0 && map.moving ? map.moving(x, z, time) : [])].filter(block => Math.abs(x - block.x) <= block.w / 2 && Math.abs(z - block.z) <= block.d / 2)];
+        return Math.max(groundAt(map, x, z), ...under.map(thing => thing.height).filter(top => height >= top));
     }
 
     // "from" is the height before this step, so that a fast fall cannot pass through a top.
     function touchGround(state, craft, up, from) {
-        const { p, v } = state, floor = surfaceUnder(p, Math.max(from, p[1]), state.map) + 0.05;
+        const { p, v } = state, floor = surfaceUnder(p, Math.max(from, p[1]), state.map, state.time) + 0.05;
         if (p[1] > floor) { if (p[1] > floor + 0.02) state.landed = false; return; }
-        const drop = -v[1];
+        const { map } = state, bare = map.ground && floor - 0.05 <= groundAt(map, p[0], p[2]);
+        if (bare && map.ground(p[0], p[2]) < map.water) { p[1] = map.water; state.crashed = 'water'; return; }
+        // On a hillside it is the speed into the slope that counts.
+        const lean = bare ? slopeAt(map, p[0], p[2]) : [0, 1, 0], drop = -(v[0] * lean[0] + v[1] * lean[1] + v[2] * lean[2]);
         p[1] = floor;
         if (drop > 4 * craft.toughness || up[1] < 0.5) { state.crashed = 'ground'; return; }
-        v[1] = drop > 1.5 ? drop * 0.25 : 0;
-        v[0] *= 0.94; v[2] *= 0.94;
+        const back = Math.max(0, drop) + (drop > 1.5 ? drop * 0.25 : 0);
+        if (lean[1] < 1) { for (let i = 0; i < 3; i++) v[i] += lean[i] * back; state.hold.y = Math.max(state.hold.y, floor + 0.3); }
+        else v[1] = drop > 1.5 ? drop * 0.25 : 0;
+        // A roof that moves takes the aircraft along.
+        const under = map.moving?.(p[0], p[2], state.time).find(box => Math.abs(p[0] - box.x) <= box.w / 2 && Math.abs(p[2] - box.z) <= box.d / 2 && Math.abs(box.height + 0.05 - floor) < 0.01);
+        for (const i of [0, 2]) { const pace = under ? under.v[i] : 0; v[i] = pace + (v[i] - pace) * 0.94; }
         if (drop < 0.8 && up[1] > 0.9) {
             state.landed = true;
             state.q = about(1, headingOf(state.q));
@@ -218,7 +249,7 @@ const FlightSim = (() => {
 
     function hitThings(state, craft) {
         if (state.crashed) return;
-        const reach = craft.radius * 0.75, [x, y, z] = state.p, { map } = state;
+        const reach = craft.radius * 0.75, [x, y, z] = state.p, { map } = state, close = map.near ? map.near(x, z) : map;
         for (const gate of map.gates) {
             const dx = x - gate.x, dy = y - gate.y, dz = z - gate.z;
             if (dx * dx + dy * dy + dz * dz > 9) continue;
@@ -229,14 +260,14 @@ const FlightSim = (() => {
             if (depth > 0) bump(state, craft, [(side / out * off * c + through * s) / distance, dy / out * off / distance,
                 (-side / out * off * s + through * c) / distance], depth, 'gate');
         }
-        for (const pillar of [...map.pillars, ...map.posts]) {
+        for (const pillar of [...close.pillars, ...map.posts]) {
             const dx = state.p[0] - pillar.x, dz = state.p[2] - pillar.z, far = Math.hypot(dx, dz) || 1e-6;
             const side = pillar.radius + reach - far, below = pillar.y ? state.p[1] - pillar.y + 0.045 : Infinity;       // a tank on legs has an underside
             if (state.p[1] >= pillar.height || side <= 0 || below <= 0) continue;
             if (below < side) bump(state, craft, [0, -1, 0], below, 'pillar');
             else bump(state, craft, [dx / far, 0, dz / far], side, pillar.radius < 0.1 ? 'gate' : 'pillar');
         }
-        for (const block of map.blocks) {
+        for (const block of close.blocks) {
             const dx = state.p[0] - block.x, dz = state.p[2] - block.z;
             const gaps = [block.w / 2 + reach - Math.abs(dx), block.d / 2 + reach - Math.abs(dz)];
             if (state.p[1] >= block.height || Math.min(...gaps) <= 0) continue;
@@ -245,7 +276,7 @@ const FlightSim = (() => {
         }
         // Walls and furniture can also be met from below. The aircraft is wide and flat.
         const thin = 0.045;
-        for (const box of map.boxes) {
+        for (const box of close.boxes) {
             const dx = state.p[0] - box.x, dz = state.p[2] - box.z;
             const gaps = [box.w / 2 + reach - Math.abs(dx), box.d / 2 + reach - Math.abs(dz), box.height + thin - state.p[1], state.p[1] - box.y + thin];
             const least = Math.min(...gaps);
@@ -253,14 +284,24 @@ const FlightSim = (() => {
             const normal = [[Math.sign(dx) || 1, 0, 0], [0, 0, Math.sign(dz) || 1], [0, 1, 0], [0, -1, 0]][gaps.indexOf(least)];
             bump(state, craft, normal, least, 'block');
         }
+        for (const box of map.moving?.(x, z, state.time) ?? []) {
+            const gaps = [box.w / 2 + reach - Math.abs(state.p[0] - box.x), box.d / 2 + reach - Math.abs(state.p[2] - box.z), box.height + thin - state.p[1], state.p[1] - box.y + thin], least = Math.min(...gaps);
+            if (least <= 0) continue;
+            const normal = [[Math.sign(state.p[0] - box.x) || 1, 0, 0], [0, 0, Math.sign(state.p[2] - box.z) || 1], [0, 1, 0], [0, -1, 0]][gaps.indexOf(least)];
+            // It is the speed against the vehicle that counts.
+            for (let i = 0; i < 3; i++) state.v[i] -= box.v[i];
+            bump(state, craft, normal, least, box.kind);
+            for (let i = 0; i < 3; i++) state.v[i] += box.v[i];
+        }
         if (map.ceiling && state.p[1] > map.ceiling - thin) bump(state, craft, [0, -1, 0], state.p[1] - map.ceiling + thin, 'block');
     }
 
     // How much of the line from a to b is free of walls, from 0 to 1. Keeps the camera in the room.
     function clearance(map, a, b) {
+        const { boxes } = map.near ? map.near(a[0], a[2]) : map;
         for (let i = 1; i <= 20; i++) {
             const [x, y, z] = a.map((v, k) => v + (b[k] - v) * i / 20), near = 0.07;
-            if (map.ceiling && y > map.ceiling - near || map.boxes.some(box => Math.abs(x - box.x) < box.w / 2 + near && Math.abs(z - box.z) < box.d / 2 + near
+            if (map.ceiling && y > map.ceiling - near || boxes.some(box => Math.abs(x - box.x) < box.w / 2 + near && Math.abs(z - box.z) < box.d / 2 + near
                 && y > box.y - near && y < box.height + near)) return (i - 1) / 20;
         }
         return 1;
@@ -307,7 +348,7 @@ const FlightSim = (() => {
         return manual ? '飛得很穩。換一台機型比比看手感。' : '飛得很穩。試試手動模式，或換一台機型比較。';
     }
 
-    return { STEP, GATES, START, PILLARS, BLOCKS, POSTS, FIELD, surfaceUnder, craftOf, spawn, step, flip, passes, route, clearance, charge, advice, headingOf, noseOf, upOf, hoverThrottle };
+    return { STEP, GATES, START, PILLARS, BLOCKS, POSTS, FIELD, surfaceUnder, groundAt, slopeAt, craftOf, spawn, step, flip, passes, route, clearance, charge, advice, headingOf, noseOf, upOf, hoverThrottle };
 })();
 
 const TestFlight = (() => {
@@ -321,12 +362,13 @@ const TestFlight = (() => {
         far: { map: 'far', record: true },
         indoor: { map: 'indoor', course: true, low: true, noGps: true, record: true },
         paint: { map: 'arena', limit: 60, record: true },
-        free: { map: 'open' }
+        free: { map: 'free' }
     };
     const GAMES = Object.keys(GAME), GAME_NAMES = { race: '穿圈計時賽', trick: '花式挑戰', far: '遠航送達', indoor: '室內穿梭', paint: '墨水塗地', free: '自由試飛' };
+    const HOURS = ['day', 'dusk', 'night'];
     const worlds = {};
     let rules = GAME.race, map = FlightMaps.open, tricks = null, floor = null, reached = 0, touches = 0, total = 0;
-    let world = null, course = [], craft, state, config, game = 'race', manual = false, guide = true, times = {};
+    let world = null, course = [], craft, state, config, game = 'race', manual = false, guide = true, times = {}, hour = 'day';
     let endless = false, helped = false;     // battery held at 100%: now, and at any time in this flight
     let phase = 'closed';        // closed, menu, countdown, flying, crashed, paused, done
     let resume = 'flying', request = 0, last = 0, behind = 0, clock = 0, wait = 0, nextGate = 0, crashes = 0, hudAt = 0, warned = false;
@@ -349,10 +391,11 @@ const TestFlight = (() => {
             manual = saved.manual === true;
             guide = saved.guide !== false;
             endless = saved.endless === true;
+            hour = HOURS.includes(saved.hour) ? saved.hour : 'day';
         } catch { /* Storage may be unavailable or damaged. */ }
     }
     function saveChoices() {
-        try { localStorage.setItem(TIMES_KEY, JSON.stringify({ times, game, manual, guide, endless })); } catch { /* This visit only. */ }
+        try { localStorage.setItem(TIMES_KEY, JSON.stringify({ times, game, manual, guide, endless, hour })); } catch { /* This visit only. */ }
     }
 
     // ----- Menu -----
@@ -499,6 +542,8 @@ const TestFlight = (() => {
     function describeGame() {
         rules = GAME[game];
         show('flightGuideRow', rules.course);
+        show('flightHourRow', game === 'free');
+        $('time-' + hour).checked = true;
         $('flightGpsInfo').textContent = game === 'indoor' ? '室內收不到 GPS 訊號，裝了也不會定位。' : game === 'trick' ? '花式挑戰會關閉 GPS 定位，動作才不會被拉停。'
             : gps ? '放開搖桿會停在原地，可以自動返航。' : '放開搖桿仍會滑行，也會被風吹偏。';
         show('flightTimesBox', rules.record);
@@ -584,6 +629,7 @@ const TestFlight = (() => {
         row.addEventListener('pointerup', drop);
         row.addEventListener('pointercancel', drop);
     }
+    function chooseHour(name) { hour = name; saveChoices(); }
     function chooseGuide(on) { guide = on; saveChoices(); }
     function chooseMode(name) { manual = name === 'manual'; saveChoices(); menu(); $('mode-' + name).focus(); }
     function chooseGpsHere(on) { chooseGps(on); menu(); $('flightGps').focus(); }
@@ -597,18 +643,28 @@ const TestFlight = (() => {
         updateRenderingState();
         clearInspection();
         controls.enabled = false;
+        // Only the open world has times of the day, and only one of them is kept.
+        if (map.places && worlds[map.name] && worlds[map.name].hour !== hour) { FlightScenery.drop(worlds[map.name]); worlds[map.name] = null; }
         world = worlds[map.name] ??= buildWorld(map);
-        world.scene.environment = scene.environment;
+        world.scene.environment ??= scene.environment;
+        soften(THREE.PCFSoftShadowMap, true);
         const body = droneGroup;
         body.position.set(0, -0.045 / 0.0254, 0);
         body.rotation.set(0, 0, 0);
         if (rotorOverlay) rotorOverlay.visible = false;
         world.scale.add(body);
-        renderer.setPixelRatio(Math.min(borrowed.ratio, 1.5));
+        renderer.setPixelRatio(Math.min(borrowed.ratio, sharp));
         renderer.toneMappingExposure = 1.15;
         $('flightView').append(renderer.domElement);
         resize();
         window.addEventListener('resize', resize);
+    }
+
+    // The page has a soft shadow for one model; a whole landscape needs the plain kind.
+    function soften(type, on) {
+        renderer.shadowMap.enabled = on;
+        renderer.shadowMap.type = type;
+        droneGroup.traverse(part => { for (const coat of [part.material].flat()) if (coat) coat.needsUpdate = true; });
     }
 
     function giveBack() {
@@ -624,7 +680,7 @@ const TestFlight = (() => {
         group.rotation.copy(rotation);
         if (rotorOverlay && overlay !== undefined) rotorOverlay.visible = overlay;
         renderer.setPixelRatio(ratio);
-        renderer.shadowMap.enabled = shadows;
+        soften(THREE.VSMShadowMap, shadows);
         renderer.toneMappingExposure = exposure;
         $('viewer').insertBefore(renderer.domElement, $('viewer').firstChild);
         controls.enabled = true;
@@ -646,7 +702,7 @@ const TestFlight = (() => {
     // ----- World: the surroundings come from flight-scenery.js, the rings and marks are made here -----
     function buildWorld(map) {
         const space = new THREE.Scene(), inside = Boolean(map.ceiling);
-        const { dome, sun } = FlightScenery.dress(map, space);
+        const { dome, sun, light, live } = FlightScenery.dress(map, space, hour);
         const flat = (geometry, material, x, z, y = 0) => {
             const mesh = new THREE.Mesh(geometry, material);
             mesh.rotation.x = -Math.PI / 2;
@@ -741,7 +797,7 @@ const TestFlight = (() => {
         space.add(body);
         const spot = flat(new THREE.CircleGeometry(1, 28), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4, depthWrite: false }), 0, 0, 0.06);
         spot.receiveShadow = false;
-        return { scene: space, dome, beams, canvas, camera: new THREE.PerspectiveCamera(62, 1, 0.03, 900), sun, body, scale, rings, looks, course, trails, routes, spot };
+        return { hour, scene: space, dome, beams, canvas, camera: new THREE.PerspectiveCamera(62, 1, map.ground ? 0.1 : 0.03, 1100), sun, light, live, body, scale, rings, looks, course, trails, routes, spot };
     }
 
     // ----- Flight -----
@@ -754,6 +810,7 @@ const TestFlight = (() => {
         if (rules.noGps) craft.gps = false;
         saveChoices();
         borrow();
+        safe = []; seen = new Set(); here = map.places?.[0]; if (here) seen.add(here.name);
         course = map.gates; total = rules.course ? course.length * map.laps : 0;
         nextGate = 0; crashes = 0; clock = 0; warned = false; reached = 0; touches = 0;
         tricks = game === 'trick' ? FlightMaps.trickster(map) : null;
@@ -773,17 +830,22 @@ const TestFlight = (() => {
         show('fhTouches', game === 'indoor');
         show('fhGps', craft.gps); show('fhReturn', craft.gps && (free || game === 'far'));
         show('fhFinish', free); show('fhFlip', !manual && (free || game === 'trick'));
+        $('fhFlip').toggleAttribute('data-stay', game === 'trick');      // needed all the time there
+        openTools(false);
         $('fhMode').textContent = manual ? '手動' : '新手';
         showTouch(matchMedia('(pointer: coarse)').matches);
         phase = free ? 'flying' : 'countdown';
         wait = 3;
-        say(free ? '自由試飛' : '3', free ? 2 : 0);
+        show('fhMap', free);
+        say(free ? '自由探索' : '3', free ? 2 : 0);
         $('flightHud').focus();
         run();
     }
 
     function place(at, used) {
+        const time = map.moving && state?.map === map ? state.time : 0;      // the traffic goes on
         state = FlightSim.spawn(craft, at, used, map);
+        state.time = time;
         Object.assign(smooth, ZERO);
         // The left touch stick has no spring in manual mode, so it waits at hover.
         smooth.throttle = state.throttle;
@@ -828,6 +890,19 @@ const TestFlight = (() => {
         last = now;
         advance(dt);
         draw(dt);
+        keepPace(dt);
+    }
+
+    // When the pictures come too slowly for a while, they get fewer dots. Stays so until the page is loaded again.
+    let sharp = 1.5, slow = 0;
+    function keepPace(dt) {
+        if (dt >= 0.1 || document.hidden) { slow = 0; return; }       // a pause, not a slow picture
+        slow = Math.max(0, slow + (dt > 0.026 ? dt : -dt * 2));
+        if (slow < 1.5 || sharp <= 0.75) return;
+        slow = 0;
+        sharp = Math.min(sharp, borrowed.ratio) > 1 ? 1 : 0.75;
+        renderer.setPixelRatio(Math.min(borrowed.ratio, sharp));
+        resize();
     }
 
     function advance(dt) {
@@ -858,8 +933,55 @@ const TestFlight = (() => {
                 if (timeUp()) return;
             }
             if (floor) paintFloor();
+            if (map.places && phase === 'flying') explore(dt);
             if (phase === 'flying') watchBattery();
         }
+    }
+
+    // The open world: tells where you are, and remembers a free spot to go on from after a crash.
+    let safe = [], safeAt = 0, seen = new Set(), here = null;
+    function explore(dt) {
+        const [x, y, z] = state.p;
+        safeAt -= dt;
+        if (safeAt <= 0) {
+            safeAt = 0.8;
+            const { pillars, boxes } = map.near(x, z), room = 1.6;
+            const open = y - FlightSim.surfaceUnder(state.p, y, map) > 1.2 && !pillars.some(t => Math.hypot(x - t.x, z - t.z) < t.radius + room && y < t.height + room && y > (t.y ?? -99) - room)
+                && !boxes.some(b => Math.abs(x - b.x) < b.w / 2 + room && Math.abs(z - b.z) < b.d / 2 + room && y < b.height + room && y > b.y - room);
+            if (open && !map.moving?.(x, z, state.time).length) safe = [...safe.slice(-1), { x, y, z, heading: viewHeading }];
+        }
+        const now = map.places.filter(place => Math.hypot(x - place.x, z - place.z) < place.r).sort((a, b) => a.r - b.r)[0] ?? null;
+        if (now === here) return;
+        here = now;
+        if (!now) return;
+        const fresh = !seen.has(now.name);
+        seen.add(now.name);
+        setText('fhPlace', now.name);
+        if (fresh) { setText('fhMessage', now.name); message = 2.4; }
+    }
+
+    // Small map with the nose always up. The picture of the land is drawn once.
+    function drawMap() {
+        const g = $('fhMap').querySelector('canvas').getContext('2d'), size = g.canvas.width, scale = size / 520, [x, , z] = state.p, half = size / 2;
+        const picture = world.plan ??= FlightScenery.plan(map), span = map.scene.EDGE * 2;
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.fillStyle = '#4c5a4a'; g.fillRect(0, 0, size, size);
+        // Heading 0 is +z and 90 degrees is +x: seen from above with the nose up, x grows to the left.
+        const s = Math.sin(viewHeading), c = Math.cos(viewHeading);
+        const spot = (a, b) => [half + (-(a - x) * c + (b - z) * s) * scale, half - ((a - x) * s + (b - z) * c) * scale];
+        g.setTransform(-c * scale, -s * scale, s * scale, -c * scale, ...spot(0, 0));
+        g.drawImage(picture, -span / 2, -span / 2, span, span);
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        const dot = (a, b, radius, color) => {
+            let [u, v] = spot(a, b); const far = Math.hypot(u - half, v - half), most = half - radius - 4;
+            if (far > most) { u = half + (u - half) * most / far; v = half + (v - half) * most / far; }
+            g.fillStyle = color; g.strokeStyle = '#171524'; g.lineWidth = 3; g.beginPath(); g.arc(u, v, radius, 0, Math.PI * 2); g.stroke(); g.fill();
+        };
+        for (const place of map.places) if (Math.hypot(place.x - x, place.z - z) < 520) dot(place.x, place.z, 5, seen.has(place.name) ? '#8f86a8' : '#fff');
+        dot(map.start.x, map.start.z, 7, '#ff9159');
+        g.fillStyle = '#d2ff38'; g.strokeStyle = '#171524'; g.lineWidth = 4; g.lineJoin = 'round';
+        g.beginPath(); g.moveTo(half, half - 15); g.lineTo(half + 11, half + 12); g.lineTo(half, half + 6); g.lineTo(half - 11, half + 12); g.closePath(); g.stroke(); g.fill();
+        setText('fhSeen', `${seen.size} / ${map.places.length}`);
     }
 
     function checkGate(from) {
@@ -886,6 +1008,7 @@ const TestFlight = (() => {
     function flipNow() {
         if (phase !== 'flying' || manual || !['free', 'trick'].includes(game)) return;
         const { pitch, roll } = readInput(0), side = Math.abs(roll) > Math.abs(pitch);
+        openTools(false);
         FlightSim.flip(state, side ? 2 : 0, (side ? roll : pitch) < 0 ? -1 : 1);
         $('flightHud').focus();
     }
@@ -932,7 +1055,7 @@ const TestFlight = (() => {
         world.rings.forEach((ring, i) => { ring.material = world.looks[lap + i < nextGate ? (lap + course.length < total ? 'later' : 'done') : lap + i === nextGate ? 'next' : 'later']; });
     }
 
-    const CRASH_TEXT = { ground: '撞到地面', gate: '撞到圈圈', pillar: '撞到柱子', block: '撞到障礙物' };
+    const CRASH_TEXT = { ground: '撞到地面', gate: '撞到圈圈', pillar: '撞到柱子', block: '撞到障礙物', water: '掉進水裡', traffic: '撞到行駛中的車', train: '撞到火車' };
     function crash() {
         crashes++;
         tricks?.reset();
@@ -945,7 +1068,8 @@ const TestFlight = (() => {
     function respawn() {
         if (FlightSim.charge(state, craft) < 0.06) { finish(false); return; }
         const gate = rules.course ? course[(nextGate - 1) % course.length] : reached ? { ...map.pads[reached - 1], y: 1.6, heading: Math.PI } : null, kept = { topSpeed: state.topSpeed, lowest: state.lowest };
-        place(gate ?? map.start, state.used);
+        place(gate ?? safe[0] ?? map.start, state.used);
+        safe = [];
         Object.assign(state, kept);
         phase = 'flying';
     }
@@ -978,6 +1102,7 @@ const TestFlight = (() => {
 
     function returnHome() {
         if (phase !== 'flying' || !craft.gps || !['free', 'far'].includes(game)) return;
+        openTools(false);
         if (state.landed) return;
         state.returning = !state.returning;
         say(state.returning ? '自動返航中，動搖桿就能接手' : '已取消返航', 2.5);
@@ -1016,6 +1141,7 @@ const TestFlight = (() => {
 
     function pause() {
         if (!['flying', 'countdown', 'crashed'].includes(phase)) return;
+        openTools(false);
         resume = phase; phase = 'paused';
         cancelAnimationFrame(request);
         request = 0;
@@ -1042,16 +1168,17 @@ const TestFlight = (() => {
         body.quaternion.set(...state.q);
         propAngle += phase === 'crashed' ? 0 : 0.25 + 0.5 * Math.min(1, state.throttle * 2);
         rotatePropellers();
-        sun.position.set(x + 6, y + 14, z - 5);
-        sun.target.position.set(x, y, z);
-        const top = FlightSim.surfaceUnder(state.p, y, map), above = y - top, shade = craft.radius * (1 + above * 0.03);
+        FlightScenery.followSun(world, x, y, z);
+        world.live?.update({ x, y, z, heading: viewHeading, time: state.time });
+        const top = FlightSim.surfaceUnder(state.p, y, map, state.time), above = y - top, shade = craft.radius * (1 + above * 0.03);
         spot.position.set(x, top + (top ? 0.02 : 0.06), z);
         spot.scale.setScalar(shade);
+        if (map.ground) spot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...top > FlightSim.groundAt(map, x, z) ? [0, 1, 0] : FlightSim.slopeAt(map, x, z)));
         spot.material.opacity = 0.45 / (1 + above * 0.12);
 
         // Turn the view with the nose, but not when it points straight up or down in a flip.
         const nose = FlightSim.noseOf(state.q);
-        if (!state.flip && FlightSim.upOf(state.q)[1] > (manual ? -1 : 0.3) && Math.hypot(nose[0], nose[2]) > 0.35 && (!manual || body.position.y > -1)) {
+        if (!state.flip && FlightSim.upOf(state.q)[1] > (manual ? -1 : 0.3) && Math.hypot(nose[0], nose[2]) > 0.35 && !(manual && phase === 'crashed')) {
             const turn = Math.atan2(nose[0], nose[2]) - viewHeading, short = Math.atan2(Math.sin(turn), Math.cos(turn));
             if (!manual || Math.abs(short) < 2.2) viewHeading += short * Math.min(1, dt * 7);
         }
@@ -1065,7 +1192,8 @@ const TestFlight = (() => {
             const back = 0.22 + craft.radius * 2.7, high = 0.1 + craft.radius * 0.9;
             eye.y = eye.y === undefined ? y : eye.y + (y - eye.y) * Math.min(1, dt * 9);
             view.up.set(0, 1, 0);
-            const wish = [x - Math.sin(viewHeading) * back, Math.max(0.18, eye.y + high), z - Math.cos(viewHeading) * back];
+            const wish = [x - Math.sin(viewHeading) * back, eye.y + high, z - Math.cos(viewHeading) * back];
+            wish[1] = Math.max(FlightSim.groundAt(map, wish[0], wish[2]) + 0.18, wish[1]);
             const free = map.boxes.length ? Math.max(0.3, FlightSim.clearance(map, state.p, wish)) : 1;
             eye.free = Math.min(free, (eye.free ?? 1) + dt * 2);      // in at once, out again slowly
             view.position.set(...wish.map((v, i) => state.p[i] + (v - state.p[i]) * eye.free));
@@ -1098,6 +1226,7 @@ const TestFlight = (() => {
 
     function drawHud() {
         if (rules.course) drawTrails();
+        if (map.places) drawMap();
         const left = FlightSim.charge(state, craft), goal = target();
         setText('fhTime', (rules.limit ? Math.max(0, rules.limit - clock / 1000) : clock / 1000).toFixed(1));
         setText('fhGate', tricks ? String(tricks.score) : floor ? floor.share.toFixed(1) + '%'
@@ -1137,7 +1266,7 @@ const TestFlight = (() => {
     const FLIGHT_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'];
     function keyDown(event) {
         if (!['flying', 'countdown', 'crashed'].includes(phase) || event.ctrlKey || event.metaKey || event.altKey) return;
-        if (FLIGHT_KEYS.includes(event.code)) { keys.add(event.code); event.preventDefault(); return; }
+        if (FLIGHT_KEYS.includes(event.code)) { keys.add(event.code); openTools(false); event.preventDefault(); return; }
         if (event.repeat) return;
         if (event.code === 'KeyV') changeView();
         else if (event.code === 'KeyR') start();
@@ -1146,8 +1275,16 @@ const TestFlight = (() => {
         else if (event.code === 'KeyB') toggleEndless();
         else if (event.code === 'KeyP') pause();
     }
+    // The buttons are put away while flying. Using one, or taking the controls, closes them again.
+    function openTools(on) {
+        $('fhSide').toggleAttribute('data-open', on);
+        $('fhMore').setAttribute('aria-expanded', on);
+        $('fhMore').title = on ? '收起選單' : '飛行選單';
+        $('fhMore').setAttribute('aria-label', $('fhMore').title);
+    }
+    function toggleTools() { openTools(!$('fhSide').hasAttribute('data-open')); }
     function keyUp(event) { keys.delete(event.code); }
-    function changeView() { firstPerson = !firstPerson; $('flightHud').focus(); }
+    function changeView() { openTools(false); firstPerson = !firstPerson; $('flightHud').focus(); }
 
     function releaseInputs() {
         keys.clear();
@@ -1179,7 +1316,7 @@ const TestFlight = (() => {
         };
         pad.addEventListener('pointerdown', event => {
             if (stick.pointer !== null) return;
-            stick.pointer = event.pointerId; stick.held = true;
+            stick.pointer = event.pointerId; stick.held = true; openTools(false);
             pad.setPointerCapture(event.pointerId);
             move(event);
             event.preventDefault();
@@ -1216,7 +1353,7 @@ const TestFlight = (() => {
     }
     document.addEventListener('DOMContentLoaded', setup);
 
-    return { open, close, start, menu, pause, unpause, returnHome, flipNow, toggleEndless, changeView, chooseGame, stepCraft, chooseGuide, chooseMode, chooseGps: chooseGpsHere,
+    return { open, close, start, menu, toggleTools, pause, unpause, returnHome, flipNow, toggleEndless, changeView, chooseGame, stepCraft, chooseGuide, chooseHour, chooseMode, chooseGps: chooseGpsHere,
         finish: () => finish(false), contextLost: () => { if (borrowed) { pause(); menu(); } },
         get debug() { return { phase, state, craft, clock, nextGate, crashes, keys, world, map, tricks, floor, reached, touches, advance, draw }; } };
 })();
