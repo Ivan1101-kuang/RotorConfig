@@ -26,10 +26,10 @@ const FlightSim = (() => {
         const kit = kitOf(PRESETS[config.selectedPreset].model);
         const arm = kit.adjustable ? Number(config.armLength) : Math.hypot(kit.motorX, kit.motorZ);
         const full = estimateLoad({ ...load, ratio: 1 });
-        const ratio = full.thrust * 4 / 1000 / mass;
+        const ratio = full.thrust * load.motors / 1000 / mass;
         const topRpm = Number(config.batS) * 4.2 * Number(config.customKV);
         return { ...load, mass, guarded, ratio, gps: hasGps(config), cells: Number(config.batS),
-            hover: estimateEndurance(config).hoverPower, peak: 4 * fullThrottle({ ...load, nominalVoltage: Number(config.batS) * 4.2 }).amps,
+            hover: estimateEndurance(config).hoverPower, peak: load.motors * fullThrottle({ ...load, nominalVoltage: Number(config.batS) * 4.2 }).amps,
             pitchSpeed: topRpm / 60 * Number(config.propPitch) * 0.0254 * 0.75,   // blades unload near this airspeed
             drag: 0.014 * (size / 5) ** 2 * (guarded ? 1.7 : 1),
             radius: arm / 1000 + inches * 0.0127,
@@ -37,6 +37,8 @@ const FlightSim = (() => {
             lag: clamp(0.45 / ratio * Math.sqrt(size / 5), 0.04, 0.25),
             // In beginner mode a stronger aircraft may lean further and climb faster.
             lean: clamp(17 + ratio * 2.66, 20, 40) * RAD, climb: clamp(2 + ratio * 0.63, 2.5, 7),
+            // Height of its middle above the feet when it stands, and the thrust ratio it is meant to have.
+            stands: kit.hexa ? (kit.feet + 28) / 1000 : 0.05, need: HEXAS[config.selectedPreset]?.need[1] ?? 4, electronics: flightFigures(config).electronics,
             toughness: guarded ? 1.7 : 1 };
     }
 
@@ -69,11 +71,11 @@ const FlightSim = (() => {
         state.time += dt;
         const left = charge(state, craft);
         const open = craft.cells * (3.45 + 0.7 * left);
-        const full = estimateLoad({ nominalVoltage: open, resistance: craft.resistance, draw: craft.draw, lift: craft.lift, ratio: 1 });
+        const full = estimateLoad({ nominalVoltage: open, resistance: craft.resistance, draw: craft.draw, lift: craft.lift, ratio: 1, motors: craft.motors });
         const up = upOf(state.q), air = windy ? wind(state.time).map(part => part * map.wind) : [0, 0, 0];
         const flow = v.map((speed, i) => speed - air[i]);
         const along = flow[0] * up[0] + flow[1] * up[1] + flow[2] * up[2];
-        const most = full.thrust * 4 / 1000 * G * clamp(left / 0.05, 0, 1) * clamp(1.15 - Math.max(0, along) / craft.pitchSpeed, 0, 1);
+        const most = full.thrust * craft.motors / 1000 * G * clamp(left / 0.05, 0, 1) * clamp(1.15 - Math.max(0, along) / craft.pitchSpeed, 0, 1);
         const weight = craft.mass * G, heading = headingOf(state.q);
         const idle = Math.abs(input.pitch) + Math.abs(input.roll) < 0.04;
 
@@ -104,7 +106,9 @@ const FlightSim = (() => {
             } else if (idle && craft.gps) {
                 // Brake first, then hold the spot where it stopped.
                 if (Math.hypot(v[0], v[2]) > 0.8) { hold.x = p[0] + v[0] * 0.3; hold.z = p[2] + v[2] * 0.3; }
-                lean = leanFor((hold.x - p[0]) * 1.6 - v[0] * 2.4, (hold.z - p[2]) * 1.6 - v[2] * 2.4, heading, limit);
+                // An aircraft that tilts slowly is corrected more gently, or it would rock about the spot.
+                const calm = Math.min(1, 0.18 / craft.lag), pull = 1.6 * calm * calm, damp = 2.4 * calm;
+                lean = leanFor((hold.x - p[0]) * pull - v[0] * damp, (hold.z - p[2]) * pull - v[2] * damp, heading, limit);
             } else {
                 lean = [input.pitch * limit, input.roll * limit];
                 hold.x = p[0]; hold.z = p[2];
@@ -153,7 +157,7 @@ const FlightSim = (() => {
         for (let i = 0; i < 3; i++) p[i] += v[i] * dt;
 
         // Battery: power grows with thrust to the 1.5, as in the endurance estimate.
-        const power = Math.min(craft.hover * (thrust / weight) ** 1.5, craft.peak * full.voltage) + FLIGHT.electronics;
+        const power = Math.min(craft.hover * (thrust / weight) ** 1.5, craft.peak * full.voltage) + craft.electronics;
         state.current = Math.min(power / Math.max(open - craft.resistance * power / open, 1), craft.peak * 1.02);
         state.voltage = open - craft.resistance * state.current;
         state.lowest = Math.min(state.lowest, state.voltage / open);
@@ -215,9 +219,9 @@ const FlightSim = (() => {
 
     // "from" is the height before this step, so that a fast fall cannot pass through a top.
     function touchGround(state, craft, up, from) {
-        const { p, v } = state, floor = surfaceUnder(p, Math.max(from, p[1]), state.map, state.time) + 0.05;
+        const { p, v } = state, floor = surfaceUnder(p, Math.max(from, p[1]), state.map, state.time) + craft.stands;
         if (p[1] > floor) { if (p[1] > floor + 0.02) state.landed = false; return; }
-        const { map } = state, bare = map.ground && floor - 0.05 <= groundAt(map, p[0], p[2]);
+        const { map } = state, bare = map.ground && floor - craft.stands <= groundAt(map, p[0], p[2]);
         if (bare && map.ground(p[0], p[2]) < map.water) { p[1] = map.water; state.crashed = 'water'; return; }
         // On a hillside it is the speed into the slope that counts.
         const lean = bare ? slopeAt(map, p[0], p[2]) : [0, 1, 0], drop = -(v[0] * lean[0] + v[1] * lean[1] + v[2] * lean[2]);
@@ -227,7 +231,7 @@ const FlightSim = (() => {
         if (lean[1] < 1) { for (let i = 0; i < 3; i++) v[i] += lean[i] * back; state.hold.y = Math.max(state.hold.y, floor + 0.3); }
         else v[1] = drop > 1.5 ? drop * 0.25 : 0;
         // A roof that moves takes the aircraft along.
-        const under = map.moving?.(p[0], p[2], state.time).find(box => Math.abs(p[0] - box.x) <= box.w / 2 && Math.abs(p[2] - box.z) <= box.d / 2 && Math.abs(box.height + 0.05 - floor) < 0.01);
+        const under = map.moving?.(p[0], p[2], state.time).find(box => Math.abs(p[0] - box.x) <= box.w / 2 && Math.abs(p[2] - box.z) <= box.d / 2 && Math.abs(box.height + craft.stands - floor) < 0.01);
         for (const i of [0, 2]) { const pace = under ? under.v[i] : 0; v[i] = pace + (v[i] - pace) * 0.94; }
         if (drop < 0.8 && up[1] > 0.9) {
             state.landed = true;
@@ -275,17 +279,17 @@ const FlightSim = (() => {
             else bump(state, craft, [0, 0, Math.sign(dz) || 1], gaps[1], 'block');
         }
         // Walls and furniture can also be met from below. The aircraft is wide and flat.
-        const thin = 0.045;
+        const thin = 0.045, legs = Math.max(thin, craft.stands > 0.05 ? craft.stands : 0);
         for (const box of close.boxes) {
             const dx = state.p[0] - box.x, dz = state.p[2] - box.z;
-            const gaps = [box.w / 2 + reach - Math.abs(dx), box.d / 2 + reach - Math.abs(dz), box.height + thin - state.p[1], state.p[1] - box.y + thin];
+            const gaps = [box.w / 2 + reach - Math.abs(dx), box.d / 2 + reach - Math.abs(dz), box.height + legs - state.p[1], state.p[1] - box.y + thin];
             const least = Math.min(...gaps);
             if (least <= 0) continue;
             const normal = [[Math.sign(dx) || 1, 0, 0], [0, 0, Math.sign(dz) || 1], [0, 1, 0], [0, -1, 0]][gaps.indexOf(least)];
             bump(state, craft, normal, least, 'block');
         }
         for (const box of map.moving?.(x, z, state.time) ?? []) {
-            const gaps = [box.w / 2 + reach - Math.abs(state.p[0] - box.x), box.d / 2 + reach - Math.abs(state.p[2] - box.z), box.height + thin - state.p[1], state.p[1] - box.y + thin], least = Math.min(...gaps);
+            const gaps = [box.w / 2 + reach - Math.abs(state.p[0] - box.x), box.d / 2 + reach - Math.abs(state.p[2] - box.z), box.height + legs - state.p[1], state.p[1] - box.y + thin], least = Math.min(...gaps);
             if (least <= 0) continue;
             const normal = [[Math.sign(state.p[0] - box.x) || 1, 0, 0], [0, 0, Math.sign(state.p[2] - box.z) || 1], [0, 1, 0], [0, -1, 0]][gaps.indexOf(least)];
             // It is the speed against the vehicle that counts.
@@ -338,7 +342,7 @@ const FlightSim = (() => {
     // A battery held at 100% says nothing about its size.
     function advice({ crashes, state, craft, manual, config, noGps, endless }) {
         const left = endless ? NaN : charge(state, craft);
-        if (craft.ratio < 4) return '推重比偏低，爬升和煞車會比較慢。試著減輕重量或換更有力的馬達。';
+        if (craft.ratio < craft.need) return '推重比偏低，爬升和煞車會比較慢。試著減輕重量或換更有力的馬達。';
         if (state.lowest < 0.88) return `最重的時候電壓掉了 ${Math.round((1 - state.lowest) * 100)}%。換低內阻電池，全油門會更有力。`;
         if (left < 0.25) return '電池快用完了。試試容量大一點的電池，但重量也會增加。';
         if (crashes >= 2 && manual) return '手動模式比較難，可以先用新手模式熟悉路線。';
@@ -353,7 +357,7 @@ const FlightSim = (() => {
 
 const TestFlight = (() => {
     const TIMES_KEY = 'fpv_dron_flight', { STEP } = FlightSim;
-    const NAMES = { freestyle4s: '5" Freestyle', race6s: '5" Race', cine7s: '7" Long Range', tiny35: '3.5" Tiny' };
+    const NAMES = { freestyle4s: '5" Freestyle', race6s: '5" Race', cine7s: '7" Long Range', tiny35: '3.5" Tiny', hexa10: '10" HEXA', hexa15: '15" HEXA' };
     const ZERO = { pitch: 0, roll: 0, yaw: 0, lift: 0 };
     // low: less time is better. limit: seconds on the clock. noGps: the game does without position hold.
     const GAME = {
@@ -412,6 +416,7 @@ const TestFlight = (() => {
     function open() {
         if (phase !== 'closed') return;
         if (CS.phase !== 'nominal') exitCrashSequence();
+        unfoldNow();
         loadChoices();
         $('flight').showModal();
         menu();
@@ -477,10 +482,10 @@ const TestFlight = (() => {
         const { scene: stage, camera: view } = table, group = droneGroup, home = group.parent;
         stage.environment = scene.environment;
         // Far enough for the whole aircraft, whichever way it points.
-        const layout = currentLayout(config.sizeType), tilt = 0.42;
+        const layout = currentLayout(config.sizeType), tilt = 0.42, tall = isHexa(config) ? currentKit().feet / 217 : 0;
         const reach = Math.max(...layout.corners.map(([x, z]) => Math.hypot(x, z))) + Math.max(layout.propRadius, (guardSpec(config)?.outer ?? 0) / 25.4);
-        const half = Math.max(reach * h / w, reach * Math.sin(tilt) + 2 * Math.cos(tilt)) * 1.04;
-        const away = half / Math.tan(view.fov * Math.PI / 360), middle = 1.7;
+        const half = Math.max(reach * h / w, reach * Math.sin(tilt) + (tall ? 5 * tall : 2) * Math.cos(tilt)) * 1.04;
+        const away = half / Math.tan(view.fov * Math.PI / 360), middle = tall ? 7 * tall : 1.7;
         group.updateWorldMatrix(true, false);
         view.aspect = w / h;
         view.updateProjectionMatrix();
@@ -649,7 +654,7 @@ const TestFlight = (() => {
         world.scene.environment ??= scene.environment;
         soften(THREE.PCFSoftShadowMap, true);
         const body = droneGroup;
-        body.position.set(0, -0.045 / 0.0254, 0);
+        body.position.set(0, (0.005 - craft.stands) / 0.0254, 0);
         body.rotation.set(0, 0, 0);
         if (rotorOverlay) rotorOverlay.visible = false;
         world.scale.add(body);

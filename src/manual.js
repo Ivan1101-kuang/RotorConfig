@@ -147,11 +147,18 @@ function manualPage(number, title, model) {
 
 // Directions on the picture in aircraft coordinates: the nose is +z and up is +y,
 // so seen from above with the nose at the top, +x is on the left.
+const seenFrom = (x, y, z) => {
+    const long = Math.hypot(x, y, z), toward = [x / long, y / long, z / long], flat = Math.hypot(toward[0], toward[2]);
+    const right = [toward[2] / flat, 0, -toward[0] / flat];
+    return { right, up: [toward[1] * right[2], toward[2] * right[0] - toward[0] * right[2], -toward[1] * right[0]], toward };
+};
 const MANUAL_VIEWS = {
     top: { right: [-1, 0, 0], up: [0, 0, 1], toward: [0, 1, 0], light: [-0.5, 1, 0.3] },
     // Isometric, close to the cameras in the nose
     nose: { right: [Math.SQRT1_2, 0, -Math.SQRT1_2], up: [-1 / Math.sqrt(6), 2 / Math.sqrt(6), -1 / Math.sqrt(6)],
-        toward: [1 / Math.sqrt(3), 1 / Math.sqrt(3), 1 / Math.sqrt(3)], light: [-0.2, 1, 0.75], focus: /^(FPV_CAM|ACTION_CAM)/ }
+        toward: [1 / Math.sqrt(3), 1 / Math.sqrt(3), 1 / Math.sqrt(3)], light: [-0.2, 1, 0.75], focus: /^(FPV_CAM|ACTION_CAM)/ },
+    // The hexacopter's camera hangs below the plates, so it is seen from lower down
+    gimbal: { ...seenFrom(0.32, 0.54, 1), light: [-0.2, 1, 0.75], focus: /^GIMBAL/ }
 };
 
 // Orthographic projection of the assembled meshes in aircraft coordinates.
@@ -293,7 +300,7 @@ function buildManualPages(config, checks, englishMode) {
     const model = kit.label.replace(' 吋', '"');
     const diameter = Number(config.propDiameter === 'auto' ? config.sizeType : config.propDiameter);
     const frame = kitLayout(kit, Number(config.armLength), diameter);
-    const motor = matchedMotor(config.customKV, config.motorAmps);
+    const motor = motorOf(config);
     const performance = calculatePerformance(config);
     const flight = estimateEndurance(config);
     const page = manualPage(1, label('整機配置說明書', 'Aircraft build manual'), model);
@@ -303,22 +310,23 @@ function buildManualPages(config, checks, englishMode) {
     glow.addColorStop(0.5, '#7b719e');
     glow.addColorStop(1, '#39334c');
     page.block(38, 112, 290, 138, glow);
-    page.ctx.drawImage(manualView(droneGroup, MANUAL_VIEWS.nose, 1160, 552), 38, 112, 290, 138);
+    page.ctx.drawImage(manualView(droneGroup, kit.hexa ? MANUAL_VIEWS.gimbal : MANUAL_VIEWS.nose, 1160, 552), 38, 112, 290, 138);
     page.caption(label('機頭特寫（等角）', 'Nose close-up, isometric'), 183, 265);
     page.ctx.drawImage(manualTopView(droneGroup, frame), 350, 106, 186, 149);
     page.caption(label('整機俯視圖', 'Aircraft top view'), 443, 265);
     page.section(label('機架與零件', 'Frame and components'), 293);
     page.rows([
         [label('機架', 'Frame'), label(frame.armText, translate(frame.armText)) + '   /   ' + label('對角', 'Wheelbase') + ' ' + frame.wheelbaseMm + ' mm'],
-        [label('螺旋槳 × 4', 'Propellers × 4'), diameter + '" × ' + config.propPitch + '"  /  ' + config.bladeCount + label(' 葉', ' blades')],
+        [label('螺旋槳 × ' + frame.corners.length, 'Propellers × ' + frame.corners.length), diameter + '" × ' + config.propPitch + '"  /  ' + config.bladeCount + label(' 葉', ' blades')],
         [label('槳尖間距', 'Tip clearance'), signedGap(frame.clearanceMm) + ' mm  ·  ' + (frame.clearanceMm <= 0 ? label('干涉或接觸', 'Overlap or contact') : label('有間距', 'Clear'))],
-        [label('馬達 × 4', 'Motors × 4'), (motor?.name || label('自訂馬達', 'Custom motor')) + '  /  ' + config.customKV + ' KV'],
+        [label('馬達 × ' + frame.corners.length, 'Motors × ' + frame.corners.length), (motor?.name || label('自訂馬達', 'Custom motor')) + '  /  ' + config.customKV + ' KV'],
         [label('單顆電流上限', 'Motor current limit'), config.motorAmps + ' A'],
-        [label('電調額定電流', 'ESC rating'), config.escAmps + ' A'],
+        [label('電調額定電流', 'ESC rating'), config.escAmps + ' A' + (config.escPeak ? label('，峰值 ', ', peak ') + config.escPeak + ' A' : '')],
         [label('飛控電壓上限', 'FC limit'), config.fcMaxS + 'S'],
-        [label('電池', 'Battery'), config.batS + 'S  /  ' + config.batCapacity + ' mAh  /  ' + config.batC + 'C'],
+        [label('電池', 'Battery'), config.batS + 'S  /  ' + config.batCapacity + ' mAh  /  ' + config.batC + 'C' + (config.batPeakC ? label('，峰值 ', ', peak ') + config.batPeakC + 'C' : '')],
         [label('單芯內阻', 'Cell resistance'), config.batRi + ' mΩ'],
-        [label('全機重量', 'Total weight'), totalWeight(config) + ' g' + (guardSpec(config) ? label('（含防撞框 ', ' (guards ') + guardSpec(config).weight + label(' g）', ' g)') : '')],
+        [label('全機重量', 'Total weight'), totalWeight(config) + ' g' + (guardSpec(config) ? label('（含防撞框 ', ' (guards ') + guardSpec(config).weight + label(' g）', ' g)') : '')
+            + (Number(config.payload) > 0 ? label('（含額外載重 ', ' (payload ') + config.payload + label(' g）', ' g)') : '')],
         [label('推力效率', 'Thrust efficiency'), config.motorEff + ' g/W']
     ], 308);
     page.section(label('組裝前核對', 'Before assembly'), 660);
@@ -326,7 +334,8 @@ function buildManualPages(config, checks, englishMode) {
     page.text(label('斷電後確認槳葉方向與間距。接線及馬達測試前先拆下螺旋槳。', 'Check prop direction and clearance with power off. Remove propellers before wiring or testing motors.'), 38, 709);
     page.text(label('圖示依目前的配置繪製，實際零件與安裝方式請參考原廠文件。', 'The pictures show the current build. Follow the installation instructions of each manufacturer.'), 38, 752, 10);
     const results = manualPage(2, label('性能估算與檢查', 'Performance and checks'), model);
-    const { load, sagPct, twRatio, totThr, actualV, rpm } = performance;
+    const { load, full, sagPct, twRatio, totThr, actualV, rpm } = performance;
+    const mission = missionFigures(config, performance);
     const value = (number, unit) => load.inRange ? number.toFixed(2) + ' ' + unit : '—';
     results.section(label('工況估算', 'Estimated operating point') + '   /   ' + config.loadPercent + '%', 128);
     results.rows([
@@ -334,13 +343,15 @@ function buildManualPages(config, checks, englishMode) {
         [label('工況電壓', 'Load voltage'), value(actualV, 'V')],
         [label('電壓壓降', 'Voltage sag'), sagPct.toFixed(1) + '%'],
         [label('總推力', 'Total thrust'), value(totThr / 1000, 'kg')],
-        [label('推重比', 'Thrust / weight'), value(twRatio, ':1')],
-        [label('理論空載轉速', 'No-load speed'), Math.round(rpm) + ' RPM'],
+        [mission ? label('推重比 / 單顆失效', 'Thrust ratio / one motor out') : label('滿油門推重比', 'Full-throttle thrust / weight'),
+            full.inRange ? twRatio.toFixed(2) + ' :1' + (mission ? '   /   ' + mission.loss.toFixed(2) + ' :1' : '') : '—'],
+        [label('理論空載轉速', 'No-load speed') + (mission ? label(' / 懸停油門', ' / hover throttle') : ''),
+            Math.round(rpm) + ' RPM' + (mission ? '   /   ' + (mission.hover ? Math.round(mission.hover) + '%' : '—') : '')],
         [label('續航 · 巡航 / 一般 / 激烈', 'Cruise / normal / hard'), [flight.cruise, flight.normal, flight.hard].map(item => label(flightMinutes(item), translate(flightMinutes(item)))).join('   /   ')]
     ], 143);
     results.section(label('配置檢查', 'Build checks'), 381);
     checks.forEach(({ t, v, lv, m }, i) => {
-        const y = 407 + i * 35;
+        const y = 407 + i * (checks.length > 9 ? 32 : 35);
         const state = { danger: label('未通過', 'Fail'), warn: label('提醒', 'Warn'), ok: label('通過', 'Pass') }[lv];
         results.text(state, 38, y, 10, { danger: '#af243a', warn: '#865000', ok: '#167153' }[lv], 750, 48);
         results.text(label(t, translate(t)), 94, y, 11, '#201d30', 700, 235);
@@ -371,8 +382,9 @@ function downloadManual() {
     try {
         const config = currentValidConfig();
         if (!config) { status.textContent = '請先修正標示欄位。'; return; }
+        unfoldNow();
         updateSimulation();
-        if (!droneGroup || rotorMounts.length !== 4 || propGroups.length !== 4) {
+        if (!droneGroup || !rotorMounts.length || rotorMounts.length !== motorCount(config) || propGroups.length !== rotorMounts.length) {
             status.textContent = '請等機體模型載入完成後再下載。';
             return;
         }

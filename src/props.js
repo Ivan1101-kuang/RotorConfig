@@ -1,5 +1,6 @@
 // ===== REAL PROPELLERS =====
-// One propeller per aircraft. Hub sizes and pitch are from retailers' listings (read 2026-12-26).
+// One propeller per aircraft. The 10" blade has no published outline or measured photo: its rows follow
+// the 7" two-blade one, a little narrower, and `outline` says so on the page. Hub sizes and pitch are from retailers' listings (read 2026-12-26).
 // Each blade row is [distance from the axis, leading edge, trailing edge], all as shares of the
 // propeller radius, measured from top-view product photos and averaged over the blades.
 // Thickness and airfoil are not published, so those are estimates.
@@ -16,7 +17,13 @@ const PROP_MODELS = {
             [.6, .1, .108], [.7, .084, .1], [.8, .068, .092], [.85, .057, .088], [.9, .048, .083], [.94, .04, .077], [.97, .027, .069], [1, -.02, .052]] },
     tiny35: { name: 'HQProp T3.5x2.5x3', pitch: 2.5, blades: 3, hub: [10, 4.7], url: RDQ + 'hq-prop-t3-5x2-5x3-tri-blade-3-5-prop-4-pack-1-5mm-shaft-orange',
         rows: [[.15, .096, .09], [.2, .1, .098], [.25, .106, .107], [.3, .112, .113], [.35, .115, .116], [.4, .115, .115], [.5, .109, .109], [.6, .099, .099],
-            [.7, .087, .092], [.8, .072, .086], [.85, .062, .085], [.9, .054, .084], [.94, .043, .084], [.97, .03, .082], [1, -.008, .074]] }
+            [.7, .087, .092], [.8, .072, .086], [.85, .062, .085], [.9, .054, .084], [.94, .043, .084], [.97, .03, .082], [1, -.008, .074]] },
+    // Its page gives size and pitch only: hub and blade shape are those of the 3D Builds model.
+    hexa15: { name: 'T-Motor P15x5 碳纖維', outline: false, pitch: 5, blades: 2, hub: [24, 6.5], url: 'https://store.tmotor.com/product/polish-carbon-fiber-15x5-prop.html',
+        rows: [[.147, .045, .045], [.315, .089, .074], [.525, .079, .068], [.735, .058, .058], [.892, .036, .051], [.971, .014, .044], [1, -.008, .034]] },
+    hexa10: { name: 'HQProp 10x4.5 Multi-Rotor', outline: false, pitch: 4.5, blades: 2, hub: [16, 8], url: 'https://www.getfpv.com/hqprop-10x4-5-ccw-propeller-multi-rotor-2-blade-2-pack.html',
+        rows: [[.1, .064, .062], [.15, .073, .068], [.2, .083, .078], [.25, .094, .09], [.3, .101, .101], [.35, .107, .107], [.4, .107, .108], [.5, .106, .106],
+            [.6, .093, .1], [.7, .078, .093], [.8, .063, .085], [.85, .053, .081], [.9, .044, .076], [.94, .036, .07], [.97, .024, .063], [1, -.02, .047]] }
 };
 
 // Finishes to choose from. `stock` keeps the aircraft's own colour. Clearness is a percentage.

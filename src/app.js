@@ -8,7 +8,11 @@ const PRESETS = {
     freestyle4s: { model:'procedural:freestyle5', diameter:'5', blades:3, use:'全能', size:'5',   batS:'4', prop:'4.3', kv:2400, mA:42.9, esc:55, cap:1700, c:130, ri:2,  eff:2.8, w:680,  fc:'4' },
     cine7s:      { model:'procedural:longrange7', diameter:'7', blades:2, use:'巡航', size:'7',   batS:'6', prop:'4.5', kv:1300, mA:45.1, esc:55, cap:3000, c:80,  ri:2,  eff:3.2, w:1100, fc:'6' },
     tiny35:      { model:'procedural:tiny35', diameter:'3.5', blades:3, use:'室內', size:'3.5', batS:'4', prop:'2.5', kv:3000, mA:30.1, esc:40, cap:850, c:180, ri:4, eff:3.6, w:280,  fc:'4' },
+    // The hexacopters share the Long Range card. EMAX E3 3115 and T-Motor MN501-S; the weights add up their 3D Builds parts.
+    hexa10:      { model:'procedural:hexa10', diameter:'10', blades:2, use:'任務', size:'10', batS:'6', prop:'4.5', arm:290, kv:900, mA:77, esc:60, cap:8000, c:40, ri:1, eff:3.3, w:4350, fc:'6' },
+    hexa15:      { model:'procedural:hexa15', diameter:'15', blades:2, use:'任務', size:'15', batS:'12', prop:'5.0', arm:435, kv:240, mA:25, esc:60, cap:10000, c:30, ri:1, eff:4.7, w:9550, fc:'12' },
 };
+const stockArm = ({ size, arm }) => arm ?? Math.round(Number(size) * 22);
 
 // Presets before the propeller model (basis 2): resistance and efficiency from two earlier versions,
 // and the Tiny's first motor. Saved builds that never changed them get the new figures; edits stay.
@@ -18,7 +22,7 @@ const OLD_TINY = { customKV: 2400, motorAmps: 25, escAmps: 30, batC: 150 };
 function upgradeFigures(config, key) {
     if (config.basis === CONFIG_BASIS) return config;
     const next = { ...config }, now = presetFields(PRESETS[key]), is = (id, value) => Number(config[id]) === value;
-    if (OLD_FIGURES[key].some(([ri, eff]) => is('batRi', ri) && is('motorEff', eff))) Object.assign(next, { batRi: now.batRi, motorEff: now.motorEff });
+    if (OLD_FIGURES[key]?.some(([ri, eff]) => is('batRi', ri) && is('motorEff', eff))) Object.assign(next, { batRi: now.batRi, motorEff: now.motorEff });
     if (key === 'tiny35' && Object.entries(OLD_TINY).every(([id, value]) => is(id, value))) {
         for (const id of Object.keys(OLD_TINY)) next[id] = now[id];
     }
@@ -28,7 +32,7 @@ function upgradeFigures(config, key) {
 const $ = id => document.getElementById(id);
 const setEl = (id, v) => { $(id).value = v; };
 const resetArmLength = size => {
-    const length = Math.round(Number(size) * 22);
+    const length = stockArm({ size, arm: PRESETS[selectedPreset]?.arm });
     setEl('armLength', length);
     setEl('armValue', length);
 };
@@ -37,17 +41,124 @@ let selectedPreset = null;
 
 function renderPresetSpecs() {
     for (const [key, { batS, kv }] of Object.entries(PRESETS)) {
-        document.querySelector(`[data-preset-card="${key}"] .pc-spec`).textContent = `${batS}S · ${kv} KV`;
+        if (!isHexa({ selectedPreset: key })) document.querySelector(`[data-preset-card="${key}"] .pc-spec`).textContent = `${batS}S · ${kv} KV`;
     }
 }
 
+// The Long Range card stands for the 7" quad or for a hexacopter. Its icon changes which, and the row
+// below the cards the hexacopter's size. The icon goes back to the size used last.
+const LONG_RANGE = { quad: 'cine7s', hexa: 'hexa10' };
+const CARD_NAMES = { cine7s: '7" Long Range', hexa10: '10" HEXA', hexa15: '15" HEXA' };
+function showOnCard(key) {
+    const card = $('longRangeCard'), { batS, kv } = PRESETS[key], reset = $('longRangeReset'), hexa = key !== LONG_RANGE.quad;
+    if (hexa) LONG_RANGE.hexa = key;
+    if (card.dataset.presetCard === key) return;
+    card.dataset.presetCard = reset.dataset.presetReset = key;
+    $('longRangePhoto').src = `thumbnails/${key}.png`;
+    $('longRangeName').textContent = CARD_NAMES[key];
+    $('longRangeSpec').textContent = `${batS}S · ${kv} KV`;
+    reset.setAttribute('aria-label', `恢復預設 ${CARD_NAMES[key]}`);
+    $('hexaMode').setAttribute('aria-pressed', String(hexa));
+    $('hexaSize').hidden = !hexa;
+    document.querySelectorAll('[data-hexa]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.hexa === key)));
+}
+function toggleHexa() {
+    hideHexaTip();
+    selectAircraft($('longRangeCard').dataset.presetCard === LONG_RANGE.quad ? LONG_RANGE.hexa : LONG_RANGE.quad);
+}
+// Touch screens have no hover, so the icon says what it does until it has been used once.
+const HEXA_TIP_KEY = 'rotor-hexa-seen';
+function showHexaTip() {
+    let seen = false;
+    try { seen = localStorage.getItem(HEXA_TIP_KEY) === '1'; } catch { /* Shown again next time. */ }
+    if (!seen && matchMedia('(hover: none)').matches) $('hexaTip').hidden = false;
+}
+function hideHexaTip() {
+    $('hexaTip').hidden = true;
+    try { localStorage.setItem(HEXA_TIP_KEY, '1'); } catch { /* Session only. */ }
+}
+
+// What the settings accept on aircraft that need other ranges: [min, max, step] or the choices.
+// Every other aircraft uses the ranges written in the page.
+const LIMITS = {
+    hexa10: { armLength: [260, 320, 1], customKV: [300, 2000, 5], motorAmps: [1, 200, 0.1], escAmps: [20, 200, 5], batCapacity: [3000, 22000, 50],
+        batC: [10, 120, 5], droneWeight: [2000, 12000, 10], payload: [0, 5000, 10], sizeType: ['10'], batS: ['6', '8', '10', '12'],
+        fcMaxS: ['6', '8', '12'], propDiameter: ['auto', '8', '9', '10'] },
+    hexa15: { armLength: [400, 470, 1], customKV: [100, 1000, 5], motorAmps: [1, 200, 0.1], escAmps: [20, 200, 5], batCapacity: [6000, 30000, 50],
+        batC: [10, 120, 5], droneWeight: [5000, 22000, 10], payload: [0, 10000, 10], sizeType: ['15'], batS: ['6', '8', '10', '12'],
+        fcMaxS: ['12'], propDiameter: ['auto', '13', '14', '15'] }
+};
+const choiceText = { batS: value => `${value}S（${(value * 3.7).toFixed(1)}V）`, fcMaxS: value => `最高 ${value}S` };
+// Parts that go together for each battery of a hexacopter. The packs all hold about the same energy, so
+// their weight hardly changes.
+const HEXA_PACKS = {
+    hexa10: {
+        6: { customKV: 900, motorAmps: 77, batCapacity: 8000, batC: 40, batPeakC: 80, batRi: 1, fcMaxS: 6 },
+        8: { customKV: 640, motorAmps: 59, batCapacity: 6000, batC: 50, batPeakC: 100, batRi: 1, fcMaxS: 8 },
+        10: { customKV: 400, motorAmps: 36, batCapacity: 4800, batC: 50, batPeakC: 100, batRi: 2, fcMaxS: 12 },
+        12: { customKV: 400, motorAmps: 36, batCapacity: 4000, batC: 50, batPeakC: 100, batRi: 2, fcMaxS: 12 }
+    },
+    hexa15: {
+        6: { customKV: 600, motorAmps: 98, batCapacity: 20000, batC: 30, batPeakC: 60, batRi: 1, fcMaxS: 12 },
+        8: { customKV: 420, motorAmps: 64, batCapacity: 15000, batC: 30, batPeakC: 60, batRi: 1, fcMaxS: 12 },
+        10: { customKV: 320, motorAmps: 72, batCapacity: 12000, batC: 30, batPeakC: 60, batRi: 1, fcMaxS: 12 },
+        12: { customKV: 240, motorAmps: 25, batCapacity: 10000, batC: 30, batPeakC: 60, batRi: 1, fcMaxS: 12 }
+    }
+};
+const isChoice = id => $(id).type === 'select-one';
+const rangeInputs = id => id === 'armLength' ? ['armLength', 'armValue', 'quickArm'] : [id, PAIRED[id]];
+const pageLimits = {};   // the page's own ranges and choices, kept before the first change
+let limitsInUse = null;
+function applyLimits(key) {
+    const limits = LIMITS[key] ?? null;
+    if (limits === limitsInUse) return;
+    limitsInUse = limits;
+    for (const id of new Set(Object.values(LIMITS).flatMap(Object.keys))) {
+        if (isChoice(id)) {
+            const own = pageLimits[id] ??= Array.from($(id).options);
+            const wanted = limits?.[id]?.map(value => own.find(option => option.value === value) ?? new Option(choiceText[id]?.(value) ?? `${value} 吋`, value)) ?? own;
+            $(id).replaceChildren(...wanted);
+        } else for (const twin of rangeInputs(id)) {
+            const input = $(twin), own = pageLimits[twin] ??= [input.min, input.max, input.step];
+            [input.min, input.max, input.step] = (limits?.[id] ?? own).map(String);
+        }
+    }
+}
+// A copy of a field with the ranges of the given aircraft, whichever one is on screen.
+function probeField(id, key) {
+    const probe = $(id).cloneNode(true), limits = LIMITS[key]?.[id];
+    if (!isChoice(id) && (limits || pageLimits[id])) [probe.min, probe.max, probe.step] = (limits ?? pageLimits[id]).map(String);
+    return probe;
+}
+const isOffered = (id, key, value) => {
+    const choices = LIMITS[key]?.[id] ?? pageLimits[id]?.map(option => option.value);
+    return !choices || choices.includes(value);
+};
+
 function presetFields(p) {
     return {
-        sizeType: p.size, batS: p.batS, armLength: Math.round(Number(p.size) * 22),
+        sizeType: p.size, batS: p.batS, armLength: stockArm(p),
         propDiameter: p.diameter, propPitch: p.prop, fcMaxS: p.fc, customKV: p.kv,
         motorAmps: p.mA, escAmps: p.esc, batCapacity: p.cap, batC: p.c,
-        batRi: p.ri, motorEff: p.eff, droneWeight: p.w, loadPercent: '100'
+        batRi: p.ri, motorEff: p.eff, droneWeight: p.w, loadPercent: '100',
+        ...(LIMITS[presetKey(p)] && { ...peakFields(p.esc, p.c), payload: 0 })
     };
+}
+const presetKey = preset => Object.keys(PRESETS).find(key => PRESETS[key] === preset);
+// Short-time ratings, which only hexacopters have as fields. Makers commonly give an ESC 1.25 times its
+// continuous current for ten seconds and a pack twice its C rating.
+const upTo5 = value => Math.ceil(value / 5 - 1e-9) * 5;
+const peakFields = (esc, c) => ({ escPeak: upTo5(esc * 1.25), batPeakC: upTo5(c * 2) });
+// Hexacopter builds saved before those fields: the weight then was that of the whole aircraft, so a weight
+// that had been edited keeps its total.
+function addPeaks(config, key) {
+    if (!LIMITS[key] || config.batPeakC !== undefined) return config;
+    const next = { ...config, ...peakFields(Number(config.escAmps), Number(config.batC)) }, weight = Number(config.droneWeight);
+    if (weight > 0 && weight !== PRESETS[key].w) {
+        const [least, most] = LIMITS[key].droneWeight, own = Math.round((weight - partsWeight({ ...next, selectedPreset: key })) / 10) * 10;
+        if (weight >= least && weight <= most && own) next.droneWeight = Math.min(most, Math.max(least, own));
+    }
+    return next;
 }
 
 // Each aircraft keeps its own last valid settings, so switching never resets one.
@@ -58,6 +169,7 @@ function isCustom(config) {
     return !preset || (config.benchId ?? null) !== null || config.bladeCount !== preset.blades
         || (config.propColor ?? 'stock') !== 'stock' || (config.propClear ?? PROP_CLEAR.stock) !== PROP_CLEAR.stock
         || hasGps(config) !== gpsStock(config.selectedPreset)
+        || gearWeight(config) > 0
         || config.propGuard === true || (config.guardColor ?? 'black') !== 'black'
         || Object.entries(presetFields(preset)).some(([id, value]) => config[id] === '' || Number(config[id]) !== Number(value));
 }
@@ -88,6 +200,8 @@ function resetPreset(button) {
 }
 
 function markPreset(key) {
+    document.documentElement.toggleAttribute('data-hexa', isHexa({ selectedPreset: key }));   // purple instead of lime
+    if (Object.hasOwn(CARD_NAMES, key)) showOnCard(key);
     document.querySelectorAll('[data-preset-card]').forEach(card => {
         const active = card.dataset.presetCard === key;
         card.setAttribute('aria-checked', String(active));
@@ -195,6 +309,8 @@ const knownGuardColor = name => name === 'kit' || (typeof name === 'string' && n
 const guardPaint = name => name === 'kit' ? kitOf(PRESETS[selectedPreset]?.model ?? '')?.labelColor ?? '#d8652b' : PROP_COLORS[name].color;
 function chooseGuardColor(name) { rememberCurrentConfig(); guardColor = name; markPropFinish(); updateSimulation(); }
 function chooseGps(on) { rememberCurrentConfig(); gps = on; updateSimulation(); }
+function chooseCamera(name) { rememberCurrentConfig(); camera3 = name; updateSimulation(); }
+function chooseFolding(on) { rememberCurrentConfig(); folding = on; if (!on) unfoldNow(); updateSimulation(); }
 function choosePropGuard(on) { rememberCurrentConfig(); propGuard = on; updateSimulation(); }
 function choosePropColor(name) { rememberCurrentConfig(); propColor = name; markPropFinish(); updateSimulation(); }
 function choosePropClear(value) { propClear = Number(value); markPropFinish(); scheduleSimulation(); }
@@ -205,7 +321,9 @@ const LS_KEY = 'fpv_dron_config';
 const LIBRARY_KEY = 'fpv_dron_build_library';
 const CONFIG_VERSION = 1;
 const SAVE_FIELDS = ['sizeType','batS','armLength','propDiameter','propPitch','customKV','motorAmps','escAmps','batCapacity','batC','batRi','motorEff','droneWeight','fcMaxS','loadPercent'];
-const PAIRED = { customKV:'kvSlider', motorAmps:'motorAmpsSlider', escAmps:'escSlider', batCapacity:'capSlider', batC:'cSlider', batRi:'riSlider', motorEff:'effSlider', droneWeight:'weightSlider' };
+const HEXA_FIELDS = ['escPeak', 'batPeakC', 'payload'];
+const fieldsOf = key => isHexa({ selectedPreset: key }) ? [...SAVE_FIELDS, ...HEXA_FIELDS] : SAVE_FIELDS;
+const PAIRED = { customKV:'kvSlider', motorAmps:'motorAmpsSlider', escAmps:'escSlider', batCapacity:'capSlider', batC:'cSlider', batRi:'riSlider', motorEff:'effSlider', droneWeight:'weightSlider', escPeak:'escPeakSlider', batPeakC:'peakCSlider', payload:'payloadSlider' };
 
 let saveTimer;
 let lastSave;
@@ -214,9 +332,13 @@ let undoBuildSnapshot = null;
 let undoReplaced = null;   // the settings another aircraft had before a saved build replaced them
 let savedBuilds = [];
 
+let camera3 = 'single', folding = false;   // hexacopters: the camera under the gimbal, and folding joints on the arms
+let motorBase = null;   // hexacopters: the id of the motor last chosen, see motorOf()
+const motorId = (config, known) => matchedMotor(config.customKV, config.motorAmps, config.selectedPreset)?.id ?? known;
 function getConfig() {
     return { version: CONFIG_VERSION, basis: CONFIG_BASIS, selectedPreset, bladeCount, propColor, propClear, propGuard, guardColor, gps, benchId: selectedBench,
-        ...Object.fromEntries(SAVE_FIELDS.map(id => [id, $(id).value])) };
+        ...(isHexa({ selectedPreset }) && { motorBase: motorId({ selectedPreset, customKV: $('customKV').value, motorAmps: $('motorAmps').value }, motorBase), camera: camera3, folding }),
+        ...Object.fromEntries(fieldsOf(selectedPreset).map(id => [id, $(id).value])) };
 }
 
 function normalizeConfig(data, strict = false) {
@@ -230,20 +352,21 @@ function normalizeConfig(data, strict = false) {
     const key = knownPreset ? data.selectedPreset : inferred;
     const preset = PRESETS[key];
     if (!preset || (strict && (!knownPreset || ![2, 3, 4].includes(data.bladeCount)))) return null;
-    data = upgradeFigures(data, key);
+    data = addPeaks(upgradeFigures(data, key), key);
+    if (LIMITS[key] && data.payload === undefined) data = { ...data, payload: 0 };   // saved before that field
     const fields = presetFields(preset);
-    for (const id of SAVE_FIELDS) {
+    for (const id of fieldsOf(key)) {
         const value = data[id];
-        const probe = $(id).cloneNode(true);
+        const probe = probeField(id, key), choice = probe.type === 'select-one';
         const scalar = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '');
-        if (scalar) probe.value = String(value);
-        const valid = scalar && probe.value !== '' && (probe.type === 'select-one'
-            ? probe.value === String(value) : Number(probe.value) === Number(value) && probe.validity.valid);
+        if (scalar && !(choice && LIMITS[key]?.[id])) probe.value = String(value);
+        const offered = scalar && choice && isOffered(id, key, String(value));
+        const valid = scalar && (choice ? offered && (LIMITS[key]?.[id] || pageLimits[id] || probe.value === String(value)) : probe.value !== '' && Number(probe.value) === Number(value) && probe.validity.valid);
         if (!valid && strict) return null;
-        if (valid) fields[id] = probe.value;
+        if (valid) fields[id] = choice ? String(value) : probe.value;
     }
     if (!strict && String(fields.armLength) !== String(data.armLength)) {
-        fields.armLength = Math.round(Number(fields.sizeType) * 22);
+        fields.armLength = stockArm({ size: fields.sizeType, arm: preset.arm });
     }
     const benchId = data.benchId ?? null;
     if (strict && benchId !== null && (typeof benchId !== 'string' || !Object.hasOwn(BENCH_REFERENCES, benchId))) return null;
@@ -252,14 +375,21 @@ function normalizeConfig(data, strict = false) {
     const knownColor = typeof color === 'string' && Object.hasOwn(PROP_COLORS, color);
     if (strict && (!knownColor || !validPropClear(clear) || typeof (data.propGuard ?? false) !== 'boolean' || typeof (data.gps ?? false) !== 'boolean'
         || !knownGuardColor(data.guardColor ?? 'black'))) return null;
+    // Builds saved before hexacopters remembered their motor count as having the stock one.
+    const base = data.motorBase ?? null, knownBase = typeof base === 'string' && Object.hasOwn(MOTOR_MODELS, base);
+    if (strict && isHexa({ selectedPreset: key }) && base !== null && !knownBase) return null;
+    if (strict && isHexa({ selectedPreset: key }) && (!Object.hasOwn(CAMERAS, data.camera ?? 'single') || typeof (data.folding ?? false) !== 'boolean')) return null;
+    const ownBase = knownBase && MOTOR_DB.some(m => m.id === base && madeFor(m, key));
     return { version: CONFIG_VERSION, basis: CONFIG_BASIS, selectedPreset: key,
         propColor: knownColor ? color : 'stock', propClear: validPropClear(clear) ? clear : PROP_CLEAR.stock,
         gps: typeof data.gps === 'boolean' ? data.gps : gpsStock(key),
         propGuard: data.propGuard === true && Object.hasOwn(GUARDS, key),
         guardColor: knownGuardColor(data.guardColor) && Object.hasOwn(GUARDS, key) ? data.guardColor : 'black',
         benchId: Object.hasOwn(BENCH_REFERENCES, benchId) ? String(benchId) : null,
+        ...(isHexa({ selectedPreset: key }) && { motorBase: motorId({ ...fields, selectedPreset: key }, ownBase ? base : matchedMotor(preset.kv, preset.mA).id),
+            camera: cameraOf(data), folding: data.folding === true }),
         bladeCount: [2, 3, 4].includes(Number(data.bladeCount)) ? Number(data.bladeCount) : preset.blades,
-        ...Object.fromEntries(SAVE_FIELDS.map(id => [id, String(fields[id])])) };
+        ...Object.fromEntries(fieldsOf(key).map(id => [id, String(fields[id])])) };
 }
 
 function rememberCurrentConfig(next) {
@@ -277,7 +407,8 @@ function applyConfig(config, { recordUndo = false, refresh = true } = {}) {
     clearanceBefore = null;
     sagBefore = null;
     if (recordUndo) rememberCurrentConfig(config);
-    for (const id of SAVE_FIELDS) {
+    applyLimits(config.selectedPreset);
+    for (const id of fieldsOf(config.selectedPreset)) {
         setEl(id, config[id]);
         if (PAIRED[id]) setEl(PAIRED[id], config[id]);
     }
@@ -285,8 +416,13 @@ function applyConfig(config, { recordUndo = false, refresh = true } = {}) {
     showFieldError($('armValue'), '');
     bladeCount = config.bladeCount;
     markBlades();
+    const previousCraft = selectedPreset;
     selectedPreset = config.selectedPreset;
     selectedBench = config.benchId ?? null;
+    motorBase = config.motorBase ?? null;
+    camera3 = cameraOf(config);
+    folding = canFold(config);
+    if (previousCraft !== selectedPreset || !folding) unfoldNow();
     if (selectedBench) setEl('benchChoice', selectedBench);
     markPreset(selectedPreset);
     const path = PRESETS[selectedPreset].model;
@@ -366,7 +502,7 @@ function loadConfig() {
 function refreshBuildList(selected = '') {
     const list = $('savedBuild');
     list.replaceChildren(new Option('選擇配置', ''));
-    savedBuilds.forEach(build => list.add(new Option(build.name, build.name)));
+    savedBuilds.forEach(build => list.add(new Option(isHexa(build.config) ? `${build.name} · HEXA` : build.name, build.name)));
     list.value = selected;
     renderBuildComparison();
     updateCompareOverlay();
@@ -421,17 +557,18 @@ function currentValidConfig() {
 
 function comparisonValues(config) {
     const diameter = Number(config.propDiameter === 'auto' ? config.sizeType : config.propDiameter);
-    const load = estimateLoad({ ...readLoadInputs(config), ratio: Number(config.loadPercent) / 100 });
+    const inputs = readLoadInputs(config), full = estimateLoad({ ...inputs, ratio: 1 });
+    const load = estimateLoad({ ...inputs, ratio: Number(config.loadPercent) / 100 });
     const flight = estimateEndurance(config);
     const kit = kitOf(PRESETS[config.selectedPreset].model);
     const geometry = kit && kitLayout(kit, Number(config.armLength), diameter);
     return [
-        `${diameter} 吋 × ${config.propPitch} 螺距 × ${config.bladeCount} 葉${config.propGuard ? '，防撞框' : ''}${hasGps(config) ? '，GPS' : ''}`,
+        `${isHexa(config) ? '六軸，' : ''}${diameter} 吋 × ${config.propPitch} 螺距 × ${config.bladeCount} 葉${config.propGuard ? '，防撞框' : ''}${hasGps(config) ? '，GPS' : ''}${isHexa(config) ? `，${CAMERAS[cameraOf(config)].label}雲台${canFold(config) ? '，可收折' : ''}` : ''}${Number(config.payload) > 0 ? `，載重 ${config.payload} g` : ''}`,
         geometry ? `${geometry.armMm} mm${kit.adjustable ? '' : '（固定）'}` : '固定模型',
         geometry ? `${geometry.clearanceMm.toFixed(1)} mm${geometry.clearanceMm <= 0 ? '（干涉）' : ''}` : '未校準',
         `${config.loadPercent}% · ${load.current.toFixed(1)} A`,
-        load.inRange ? `${(load.power * 4).toFixed(0)} W` : '超出估算範圍',
-        load.inRange ? `${(load.thrust * 4 / totalWeight(config)).toFixed(2)}:1` : '超出估算範圍',
+        load.inRange ? `${(load.power * motorCount(config)).toFixed(0)} W` : '超出估算範圍',
+        full.inRange ? `${(full.thrust * motorCount(config) / totalWeight(config)).toFixed(2)}:1` : '超出估算範圍',
         flightMinutes(flight.cruise),
         flightMinutes(flight.normal)
     ];
@@ -520,45 +657,122 @@ async function importBuildFile(input) {
 }
 
 // ===== MOTOR LIBRARY =====
-const currentMotor = () => matchedMotor($('customKV').value, $('motorAmps').value);
+const currentMotor = () => motorOf({ selectedPreset, motorBase, customKV: $('customKV').value, motorAmps: $('motorAmps').value });
+const isRewound = m => m.kv !== Number($('customKV').value) || m.mA !== Number($('motorAmps').value);
 const motorTitle = m => `${m.name}，${m.kv}KV`;
 const motorCells = m => m.minS === m.maxS ? `${m.maxS}S` : `${m.minS}–${m.maxS}S`;
 
-// Why a motor does not suit the frame or battery now selected; empty when it does.
+// The 15" motor pads have slots for two bolt circles.
+const boltsOn = (m, key = selectedPreset) => {
+    const kit = kitOf(PRESETS[key]?.model || '');
+    return !kit?.mount || [kit.mount, kit.wideMount].includes(m.mount);
+};
+// Why a motor does not suit the frame or battery now selected; empty when it does. Without `cells` only the
+// frame counts, because a changed winding has no published battery range.
 function motorMismatch(m, cells) {
     const frame = kitOf(PRESETS[selectedPreset]?.model || '')?.mount, notes = [];
-    if (frame && frame !== m.mount) notes.push(`孔距 ${m.mount} mm，機架是 ${frame} mm，鎖不上`);
-    if (cells < m.minS || cells > m.maxS) notes.push(`原廠標示 ${motorCells(m)}，目前用 ${cells}S`);
+    if (!boltsOn(m)) notes.push(`孔距 ${m.mount} mm，機架是 ${frame} mm，鎖不上`);
+    if (cells && (cells < m.minS || cells > m.maxS)) notes.push(`原廠標示 ${motorCells(m)}，目前用 ${cells}S`);
     return notes.join('；');
 }
 
+// A hexacopter's motor made for another battery, or too weak on this one, comes with the parts for its own.
+function motorPack(m, cells) {
+    const packs = HEXA_PACKS[selectedPreset];
+    if (!packs) return null;
+    const batS = Object.keys(packs).filter(s => s >= m.minS && s <= m.maxS).pop();
+    const motor = { customKV: m.kv, motorAmps: m.mA, motorBase: m.id }, pack = { ...packs[batS], batS, ...motor };
+    if (cells < m.minS || cells > m.maxS) return pack;
+    const config = currentValidConfig(), lifts = parts => calculatePerformance({ ...config, ...parts }).levels.tw === 'ok';
+    return config && Number(batS) !== cells && !lifts(motor) && lifts(pack) ? pack : null;
+}
 function renderMotorList() {
-    const cells = Number($('batS').value), active = currentMotor();
-    const frame = kitOf(PRESETS[selectedPreset]?.model || '')?.mount;
+    const cells = Number($('batS').value), chosen = currentMotor(), active = chosen && !isRewound(chosen) ? chosen : null;
     // Groups that suit the current frame, then the current battery, come first.
-    const misfit = m => (frame && frame !== m.mount ? 2 : 0) + (cells < m.minS || cells > m.maxS ? 1 : 0);
+    const misfit = m => (boltsOn(m) ? 0 : 2) + (cells < m.minS || cells > m.maxS ? 1 : 0);
     const rank = cat => Math.min(...MOTOR_DB.filter(m => m.cat === cat).map(misfit));
     let html = '', lastCat = '';
-    [...MOTOR_DB].sort((a, b) => rank(a.cat) - rank(b.cat)).forEach(m => {
+    MOTOR_DB.filter(m => madeFor(m, selectedPreset)).sort((a, b) => rank(a.cat) - rank(b.cat)).forEach(m => {
         const i = MOTOR_DB.indexOf(m);
         if (m.cat !== lastCat) { html += `<div class="motor-cat">${m.cat}</div>`; lastCat = m.cat; }
-        const issue = motorMismatch(m, cells);
+        const pack = motorPack(m, cells), issue = pack ? '' : motorMismatch(m, cells);
         html += `<div role="listitem"><button type="button" class="motor-row"${m === active ? ' aria-current="true"' : ''} onclick="applyMotor(${i})"><span>${m.name}`
-            + `<span class="ms">${m.kv}KV · 峰值 ${m.mA}A · ${motorCells(m)}</span>${issue ? `<span class="ms issue">${issue}</span>` : ''}</span>`
+            + `<span class="ms">${m.kv}KV · 峰值 ${m.mA}A · ${motorCells(m)}</span>${pack ? `<span class="ms">會一起換成 ${pack.batS}S 配套，${pack.batCapacity} mAh 電池</span>` : issue ? `<span class="ms issue">${issue}</span>` : ''}</span>`
             + `<span class="apply">${m === active ? '使用中' : '套用'}</span></button></div>`;
     });
     $('motorList').innerHTML = html;
 }
 function renderMotorChoice() {
-    const m = currentMotor();
-    $('motorLibBtn').textContent = m ? motorTitle(m) : '從真實馬達挑選';
-    $('motorInfo').textContent = m ? `定子 ${m.stator.join(' × ')} mm，外徑 ${m.size[0]} mm，全高 ${m.size[1]} mm${m.weight ? `，${m.weight}` : ''}。`
+    const m = currentMotor(), rewound = m && isRewound(m);
+    $('motorLibBtn').textContent = m ? motorTitle(rewound ? { ...m, kv: $('customKV').value } : m) : '從真實馬達挑選';
+    $('motorInfo').textContent = rewound ? `KV 或峰值電流改過，尺寸和數據沿用 ${m.name}。` : m ? `${m.stator ? `定子 ${m.stator.join(' × ')} mm，` : ''}外徑 ${m.size[0]} mm，全高 ${m.size[1]} mm${m.weight ? `，${m.weight}` : ''}。${m.seconds ? `峰值 ${m.mA} A 限 ${m.seconds} 秒。` : ''}`
         : '目前是通用外觀。選一顆真實馬達，3D 會換成它的尺寸和造型。';
     $('motorSource').hidden = !m;
     if (m) $('motorSource').href = m.url;
-    const issue = m ? motorMismatch(m, Number($('batS').value)) : '';
+    const issue = m ? motorMismatch(m, rewound ? 0 : Number($('batS').value)) : '';
     $('motorIssue').hidden = !issue;
     $('motorIssue').textContent = issue && `${issue}。`;
+}
+// Another battery needs another motor and flight controller. Nothing is swapped until this is pressed.
+function suitsCells(config) {
+    const cells = Number(config.batS), exact = matchedMotor(config.customKV, config.motorAmps, config.selectedPreset), motor = motorOf(config);
+    return !((motor && motorMismatch(motor, exact ? cells : 0)) || Number(config.fcMaxS) < cells);
+}
+// A motor may suit the battery and still be weak on it, where the parts made for that battery are not.
+function betterPack(config) {
+    if (!suitsCells(config) || calculatePerformance(config).levels.tw === 'ok') return null;
+    const next = hexaPack(config, true);
+    return motorOf(next) !== motorOf(config) && calculatePerformance(next).levels.tw === 'ok' ? next : null;
+}
+// The parts for the battery now selected, with ESCs and a pack that carry the motors. The same make of motor
+// is kept where it has a winding for that battery, and nothing gets a lower rating to save weight.
+function hexaPack(config, swap = !suitsCells(config)) {
+    const cells = Number(config.batS), stock = HEXA_PACKS[config.selectedPreset][cells];
+    const motor = motorOf(config), next = { ...config };
+    if (swap) {
+        const own = motor && !suitsCells(config) && MOTOR_DB.find(m => m.id === motor.id && !motorMismatch(m, cells));
+        Object.assign(next, stock, own && { customKV: own.kv, motorAmps: own.mA });
+    }
+    const raise = (id, value) => {
+        const input = $(id), most = LIMITS[config.selectedPreset][id]?.[1] ?? Number(input.max);
+        next[id] = Math.max(Number(next[id]), Math.min(most, upTo5(value)));
+    };
+    // Heavier parts need a little more current, hence twice.
+    for (let pass = 0; pass < 2; pass++) {
+        const { reqEsc, reqDis, batAh, bursts } = calculatePerformance(next);
+        raise('escPeak', reqEsc);
+        raise('escAmps', Math.max(bursts.reqRated, bursts.escPeak < reqEsc ? reqEsc / 1.25 : 0));
+        raise('batPeakC', reqDis / batAh);
+        raise('batC', Math.max(bursts.reqPack, bursts.packPeak < reqDis ? reqDis / 2 : 0) / batAh);
+    }
+    return next;
+}
+const packParts = ({ customKV, batCapacity, batC, escAmps, escPeak, fcMaxS }) =>
+    `${customKV}KV 馬達、${batCapacity} mAh ${batC}C 電池、${escAmps}A 電調（峰值 ${escPeak}A）、最高 ${fcMaxS}S 飛控`;
+function renderPackFit() {
+    const config = currentValidConfig(), hexa = config && isHexa(config);
+    const next = !hexa ? null : suitsCells(config) ? betterPack(config) : hexaPack(config);
+    $('packFit').hidden = !next;
+    if (!next) return;
+    $('packFitText').textContent = suitsCells(config) ? `這顆馬達的推力不足以搭配 ${config.batS}S。` : `目前的馬達或飛控不適合 ${config.batS}S。`;
+    $('packFitButton').textContent = `換成 ${config.batS}S 配套`;
+    $('packFitParts').textContent = packParts(next);
+}
+// All of the parts, or only the ESCs or the pack.
+const POWER_PARTS = { esc: ['escAmps', 'escPeak'], bat: ['batC', 'batPeakC'] };
+function applyHexaPack(part) {
+    const config = currentValidConfig();
+    if (!config || !isHexa(config)) return;
+    const next = (!part && betterPack(config)) || hexaPack(config), parts = part ? Object.fromEntries(POWER_PARTS[part].map(id => [id, next[id]])) : next;
+    applyConfig(normalizeConfig({ ...config, ...parts, benchId: null }) ?? config, { recordUndo: true });
+    $('batS').focus({ preventScroll: true });
+}
+// Offered with an ESC or battery warning, when stronger parts would clear it.
+function powerPackButton(config, id) {
+    if (!isHexa(config) || !Object.hasOwn(POWER_PARTS, id) || !suitsCells(config)) return '';
+    const next = hexaPack(config);
+    return calculatePerformance(next).levels[id] !== 'ok' ? ''
+        : `<button type="button" class="link" onclick="applyHexaPack('${id}')">${id === 'esc' ? `換峰值 ${next.escPeak}A 電調` : `換峰值 ${next.batPeakC}C 電池`}</button>`;
 }
 function showMotorDB(force) {
     const open = typeof force === 'boolean' ? force : !$('motorList').classList.contains('open');
@@ -570,7 +784,13 @@ function hideMotorDB() { showMotorDB(false); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideMotorDB(); });
 
 function applyMotor(i) {
-    const m = MOTOR_DB[i];
+    const m = MOTOR_DB[i], pack = motorPack(m, Number($('batS').value)), config = pack && currentValidConfig();
+    if (config) {
+        applyConfig(normalizeConfig({ ...hexaPack({ ...config, ...pack }, false), benchId: null }) ?? config, { recordUndo: true });
+        hideMotorDB();
+        $('motorLibBtn').focus();
+        return;
+    }
     rememberCurrentConfig();
     selectedBench = null;
     setEl('customKV', m.kv);  setEl('kvSlider', m.kv);
@@ -601,7 +821,8 @@ function applyBenchReference() {
     const benchId = $('benchChoice').value;
     const sample = BENCH_REFERENCES[benchId];
     if (!sample) return;
-    const config = currentValidConfig() || { ...presetFields(PRESETS.freestyle4s), selectedPreset: 'freestyle4s' };
+    // The samples are 5" motors, so they are tried on a quad.
+    const current = currentValidConfig(), config = current && !isHexa(current) ? current : { ...presetFields(PRESETS.freestyle4s), selectedPreset: 'freestyle4s' };
     applyConfig({ ...config, benchId, batS: String(sample.cells), customKV: sample.kv, motorAmps: sample.peak,
         propDiameter: String(sample.size), propPitch: sample.pitch.toFixed(1), bladeCount: 3 }, { recordUndo: true });
 }
@@ -707,6 +928,26 @@ let buildBatteryGroup = null, batteryGroup = null, batteryGeometryKey = null;
 let moveProceduralArms = null;
 let metalTexture = null;
 let viewerMode = 'showcase';
+// A larger aircraft gets a larger stage: camera, light, haze and floor keep their proportions to it.
+let stageFloor = null, stageSize = 1, stageLift = 0;
+function setStage({ stage = 1, lift = 0 } = {}) {
+    if (!keyLight?.position || (stage === stageSize && lift === stageLift)) return;
+    stageSize = stage; stageLift = lift;
+    scene.fog.density = 0.014 / stage;
+    keyLight.position.set(9, 21, 7).multiplyScalar(stage);
+    keyLight.target.position.y = 2 + lift;
+    keyLight.distance = 46 * stage;
+    keyLight.shadow.camera.near = 2 * stage;
+    keyLight.shadow.camera.far = 60 * stage;
+    stageFloor.scale.setScalar(stage);
+    if (viewerMode === 'showcase') resetShowcase();
+}
+function resetShowcase() {
+    controls.target.set(0, stageLift, 0);
+    camera.position.set(0, 15, 22).multiplyScalar(stageSize);
+    camera.position.y += stageLift;
+    controls.update();
+}
 let viewHintTimer;
 let particles = [], frame = 0;
 let altScoreGlobal = 0, currentDroneY = 0, propAngle = 0, rpmGlobal = 0;
@@ -723,6 +964,8 @@ let requestedModelAsset = null;
 let loadedModelAsset = null;
 let modelLoadPending = false;
 const isLocalPage = location.protocol === 'file:';
+// The hexacopters' plain GLBs are too large to upload to GitHub, so the online page reads their packages too.
+const usesPackage = path => isLocalPage || /\/hexa\d+\.glb$/.test(path);
 let modelRequest = 0;
 
 // Component buckets: filled during buildDrone() from node names
@@ -797,7 +1040,7 @@ function loadModel(path) {
         const cleanup = () => { draco.dispose(); URL.revokeObjectURL(decoderURL); };
         const onLoad = gltf => { cleanup(); resolve(gltf.scene); };
         const onError = error => { cleanup(); reject(error); };
-        if (isLocalPage) {
+        if (usesPackage(path)) {
             loadLocalModelBytes(path)
                 .then(bytes => loader.parse(bytes, '', onLoad, onError))
                 .catch(onError);
@@ -1196,6 +1439,7 @@ function init3D() {
         floor.rotation.x = -Math.PI / 2;
         floor.position.y = -0.5;
         floor.receiveShadow = true;
+        stageFloor = floor;
         scene.add(floor);
     }
     $('viewerQuality').disabled = false;
@@ -1557,11 +1801,25 @@ function syncGuards(config) {
 // two posts, or flat on the front of the plate where the pack leaves room. Sizes in mm.
 const GPS_MOUNTS = { freestyle5: { z: -80, plate: 47, y: 64 }, race5: { z: -66, plate: 41, y: 58 }, tiny35: { z: 35, plate: 34, y: 36 } };
 let gpsGroup = null;
+// A hexacopter's GPS stands beside the pack on a mast. A pack taller than the kit's packRoom gets a longer mast.
+function raiseGps(group, extra) {
+    const lift = Math.max(0, extra) * MM, boxes = group.children.map(({ geometry }) => {
+        if (!geometry.boundingBox) geometry.computeBoundingBox();
+        return geometry.boundingBox;
+    });
+    const mast = boxes.reduce((tall, box) => box.max.y - box.min.y > tall.max.y - tall.min.y ? box : tall);
+    group.children.forEach((mesh, i) => {
+        const stretch = boxes[i] === mast ? 1 + lift / (mast.max.y - mast.min.y) : 1;
+        mesh.scale.y = stretch;
+        mesh.position.y = boxes[i] === mast ? mast.min.y * (1 - stretch) : boxes[i].min.y >= mast.max.y - 0.01 ? lift : 0;
+    });
+}
 function syncGps(config) {
     const kitName = currentModelPath.replace('procedural:', ''), mount = GPS_MOUNTS[kitName];
     const fitted = modelLoaded === 'procedural' && hasGps(config);
     const own = droneGroup.getObjectByName('GPS');
     if (own) own.visible = fitted;
+    if (own && currentKit()?.packRoom) raiseGps(own, kitPackSize(Number(config.batCapacity), Number(config.batS)).height / MM - currentKit().packRoom);
     if (gpsGroup && (gpsGroup.parent !== droneGroup || !fitted)) { gpsGroup.parent?.remove(gpsGroup); disposeGroup(gpsGroup); gpsGroup = null; }
     if (!fitted || !mount || gpsGroup) return;
     gpsGroup = new THREE.Group();
@@ -1601,7 +1859,7 @@ function updateRotorOverlay(layout) {
     rotorOverlay.visible = viewerMode === 'top';
     const { propRadius, clearanceMm } = layout || {};
     const diameter = layout ? null : selectedPropDiameter($('sizeType').value);
-    const color = clearanceMm <= 0 ? 0xff737f : clearanceMm < 3 ? 0xffc35b : 0xd2ff38;
+    const color = clearanceMm <= 0 ? 0xff737f : clearanceMm < 3 ? 0xffc35b : currentKit()?.hexa ? 0xb98cff : 0xd2ff38;
     for (const { position, unitsPerInch } of rotorMounts) {
         const closest = layout?.closest?.some(([x, z]) => Math.hypot(x - position.x, z - position.z) < 0.01);
         const radius = propRadius ?? diameter * unitsPerInch / 2;
@@ -1657,7 +1915,7 @@ function updateCompareOverlay() {
 }
 
 const INSPECT_FIELDS = { motor: 'customKV', prop: 'propDiameter', esc: 'escAmps', fc: 'fcMaxS', bat: 'batCapacity', sag: 'batRi' };
-const INSPECT_LABELS = { tw: '推重比 · 馬達', motor: '馬達', prop: '螺旋槳', esc: '電調', fc: '飛控', bat: '電池', sag: '電池' };
+const INSPECT_LABELS = { tw: '推重比 · 馬達', mount: '馬達', motor: '馬達', prop: '螺旋槳', esc: '電調', fc: '飛控', bat: '電池', sag: '電池' };
 
 function clearInspection() {
     if (partOutline) { scene?.remove(partOutline); disposeMesh(partOutline); }
@@ -1709,14 +1967,14 @@ function isPartVisible(node) {
 
 // Where each check is fixed. The first entry of every pair is the button label.
 const FIXES = {
-    motor: ['調整馬達', 'customKV'], prop: ['調整螺旋槳', 'propPitch'],
+    motor: ['調整馬達', 'customKV'], mount: ['挑選馬達', 'motorLibBtn'], prop: ['調整螺旋槳', 'propPitch'],
     propOverlap: ['調整機臂長度', 'armValue'], bodyOverlap: ['調整螺旋槳', 'propDiameter'],
     esc: ['調整電調', 'escAmps'], fc: ['調整電池串數', 'batS'],
     bat: ['調整電池', 'batC'], sag: ['檢查電池', 'batRi'], tw: ['調整重量', 'droneWeight'],
     guard: ['調整防撞框', 'propGuard']
 };
 
-// Only the Freestyle's arms can change; on the other frames the propeller has to.
+// Only the Freestyle's and the hexacopter's arms can change; on the other frames the propeller has to.
 const fixFor = id => FIXES[id === 'propOverlap' && !currentKit()?.adjustable ? 'bodyOverlap' : id];
 
 function openQuickAlerts() {
@@ -1735,7 +1993,7 @@ function handleIssueAction(event) {
 // Readings are formatted from validated numbers and fixed unit strings.
 function setReading(element, text) {
     if (element.textContent === text) return;
-    const match = text.match(/^(.*) (mm|A|分)$/);
+    const match = text.match(/^(.*) (mm|A|kg|分)$/);
     if (!match) {
         element.textContent = text;
         return;
@@ -1927,7 +2185,7 @@ function inspectCheck(id) {
         return;
     }
     const roles = componentGroups();
-    const part = roles[id === 'sag' ? 'bat' : id === 'tw' ? 'motor' : id]?.[0];
+    const part = roles[id === 'sag' ? 'bat' : id === 'tw' || id === 'mount' ? 'motor' : id]?.[0];
     if (part) { setViewerMode('side'); selectComponent(part, id); }
     else {
         clearInspection();
@@ -1940,6 +2198,7 @@ function needsRebuild(size) {
     if (builtConfig.size !== size) return true;
     if (modelLoaded === 'procedural') {
         if (builtConfig.motorAmps !== $('motorAmps').value || builtConfig.motor !== currentMotor()) return true;
+        if (currentKit()?.hexa && (builtConfig.camera !== camera3 || builtConfig.folding !== folding)) return true;
     }
     return false;
 }
@@ -1949,10 +2208,11 @@ function updateViewerTools() {
         button.disabled = !droneGroup;
         button.setAttribute('aria-pressed', String(button.dataset.view === viewerMode));
     });
+    $('foldButton').disabled = !droneGroup;
     $('viewer').toggleAttribute('data-inspection', viewerMode !== 'showcase');
     $('hudHint').textContent = viewerMode === 'showcase' ? '拖曳旋轉，捲動縮放' : '固定視角，捲動縮放';
     $('riskDemo').hidden = !riskDemoKey || viewerMode !== 'showcase';
-    if (rotorOverlay) rotorOverlay.visible = viewerMode === 'top';
+    if (rotorOverlay) rotorOverlay.visible = viewerMode === 'top' && foldAt === 0;
     if (viewerMode !== 'top' || !rotorOverlay) $('tipMeasure').hidden = true;
 }
 
@@ -1967,9 +2227,7 @@ function setViewerMode(mode) {
     viewHintTimer = setTimeout(() => { hint.hidden = true; }, 1500);
     if (mode === 'showcase') {
         controls.enableRotate = true;
-        controls.target.set(0, 0, 0);
-        camera.position.set(0, 15, 22);
-        controls.update();
+        resetShowcase();
     } else frameInspectionView();
     updateViewerTools();
 }
@@ -2019,7 +2277,8 @@ function updatePropGeometryHints(layout) {
             ? '槳徑、螺距與葉片數會更新預覽。機架與馬達位置固定，模型未校準實物尺寸。'
             : '固定模型預覽。若模型沒有可辨識的槳軸，會保留原槳。';
     const quick = $('quickDiameter');
-    if (quick.options.length !== select.options.length) quick.innerHTML = select.innerHTML;
+    const values = list => Array.from(list.options ?? [], option => option.value).join();
+    if (values(quick) !== values(select)) quick.innerHTML = select.innerHTML;
     for (const [index, option] of Array.from(quick.options).entries()) {
         const label = select.options[index].dataset.displayLabel;
         if (option.textContent !== label) option.textContent = label;
@@ -2038,7 +2297,8 @@ function renderPropPlan(layout, overlap, guard) {
     plan.dataset.layout = key;
     plan.toggleAttribute('data-overlap', overlap);
     // The plan has the nose at the top.
-    const [frontRight, , rearLeft] = corners.map(([cx, cz]) => [cx * scale, -cz * scale]);
+    const across = corners.length / 2;   // the motor opposite the first one
+    const [frontRight, rearLeft] = [corners[0], corners[across]].map(([cx, cz]) => [cx * scale, -cz * scale]);
     const [from, to] = gap.map(([cx, cz]) => [cx * scale, -cz * scale]);
     const circles = corners.map(([cx, cz]) => `<circle cx="${cx * scale}" cy="${-cz * scale}" r="${propRadius * scale}"/>`
         + (hoop ? `<circle class="hoop" cx="${cx * scale}" cy="${-cz * scale}" r="${hoop * scale}"/>` : '')).join('');
@@ -2046,7 +2306,7 @@ function renderPropPlan(layout, overlap, guard) {
     plan.innerHTML = circles + `<line class="measure" x1="${px}" y1="${pz}" x2="${frontRight[0]}" y2="${frontRight[1]}"/>
         <line class="gap" x1="${from[0]}" y1="${from[1]}" x2="${to[0]}" y2="${to[1]}"/>
         <text x="0" y="-6" text-anchor="middle">對角 ${layout.wheelbaseMm} mm</text>
-        <text x="${px / 2}" y="${pz / 2 + 12}" text-anchor="middle">${Math.round(Math.hypot(...corners[2]) * 25.4)} mm</text>
+        <text x="${px / 2}" y="${pz / 2 + 12}" text-anchor="middle">${Math.round(Math.hypot(...corners[across]) * 25.4)} mm</text>
         <text x="0" y="${pz + 15}" text-anchor="middle">${overlap ? '干涉' : '槳尖'} ${Math.abs(layout.clearanceMm).toFixed(1)} mm</text>`;
 }
 
@@ -2160,7 +2420,7 @@ function bakeSkyOcclusion(root, minY, maxY) {
     });
 }
 
-// ===== SELF-BUILT QUADS — 3D Builds parts, placed and resized to follow the config =====
+// ===== SELF-BUILT AIRCRAFT — 3D Builds parts, placed and resized to follow the config =====
 // Each GLB is in inches with one arm's parts pointing along +X. The figures below are
 // the nominal build in mm: heights from the model's own zero, and
 // packMid and labelMid measured toward the tail. Only the Freestyle arm can be adjusted.
@@ -2178,18 +2438,29 @@ const KITS = {
     // The pack sits crosswise under one strap, so its label is off to one side
     tiny35: { label: '3.5 吋 Tiny', mount: 12, size: 3.5, amps: 20, motorX: 62, motorZ: 50, seat: 7, blade: 15.54, top: 67,
         capacity: 850, cells: 4, pack: [60, 30, 28], packAcross: true, packBase: 33.5, packMid: -4, packLength: [48, 66], packWidth: [21, 34],
-        labelSize: [16.5, 8.2], labelMid: -4, labelSide: 18, labelColor: '#d2488f', labelInk: '#15171a', propColor: 0xaeb7c0 }
+        labelSize: [16.5, 8.2], labelMid: -4, labelSide: 18, labelColor: '#d2488f', labelInk: '#15171a', propColor: 0xaeb7c0 },
+    // Six equal arms, 60 degrees apart. The feet reach far below the plates. Between the clamps and the ESC
+    // the tubes can be longer; `stretch` says where, and `tape` how far the sleeves move along.
+    hexa10: { label: '10 吋 HEXA', mount: 19, adjustable: true, hexa: true, size: 10, amps: 77, motorX: 290, motorZ: 0, seat: 25, blade: 25.1, top: 163, feet: 217,
+        stretch: [4.2, 7], tape: 0.35, stage: 1.6, lift: 6, fold: { pivot: 154, height: 232, tube: 8, sleeve: 20, pad: 19.2 }, head: [101.5, 66, 1],
+        capacity: 8000, cells: 6, pack: [173, 62, 54], packBase: 60, packMid: 10.5, packLength: [115, 245], packWidth: [46, 66], packRoom: 85,
+        labelSize: [44, 22], labelMid: 5, labelColor: '#a874ff', labelInk: '#15171a', propColor: 0x59626c },
+    hexa15: { label: '15 吋 HEXA', mount: 25, wideMount: 30, adjustable: true, hexa: true, size: 15, amps: 25, motorX: 435, motorZ: 0, seat: 35, blade: 32.3, top: 180, feet: 310,
+        stretch: [6.2, 11], tape: 0.64, stage: 2.5, lift: 8.6, fold: { pivot: 206, height: 330.5, tube: 12.5, sleeve: 26, pad: 29 }, head: [155, 87, 1.35],
+        capacity: 10000, cells: 12, pack: [182, 115, 67], packBase: 71, packMid: 14, packLength: [130, 290], packWidth: [85, 116], packRoom: 91,
+        labelSize: [66, 33], labelMid: 6, labelColor: '#a874ff', labelInk: '#15171a', propColor: 0x3a3f46 }
 };
 const MM = 1 / 25.4;
 const propModel = () => PROP_MODELS[currentModelPath?.replace('procedural:', '')];
 const kitOf = path => path.startsWith('procedural:') ? KITS[path.slice(11)] : null;
 const kitAsset = path => `models-full/${path.slice(11)}.glb`;
 const currentKit = () => modelLoaded === 'procedural' ? kitOf(currentModelPath) : null;
-const kitHeight = mm => (mm + 3) * MM + 0.1;                 // model height to scene height
+const kitHeight = mm => (mm + (currentKit()?.feet ?? 3)) * MM + 0.1;                 // model height to scene height
 const kitArmMm = (kit, armLength) => kit.adjustable ? armLength : Math.round(Math.hypot(kit.motorX, kit.motorZ));
 
 // Motor positions and propeller spacing of a kit, in inches.
 function kitLayout(kit, armLength, diameter) {
+    if (kit.hexa) return hexaLayout(armLength, diameter);
     const arm = kit.adjustable ? armLength : Math.hypot(kit.motorX, kit.motorZ);
     const layout = propDiskDimensions(arm, diameter, kit.motorX, kit.motorZ), armMm = kitArmMm(kit, armLength);
     const { x, z } = layout, backX = kit.rearX ? kit.rearX / 25.4 : x, backZ = kit.rearZ ? kit.rearZ / 25.4 : z;
@@ -2211,7 +2482,18 @@ function kitLayout(kit, armLength, diameter) {
     return result;
 }
 
-const KIT_BODY_PARTS = { TOP_PLATE: '機身上板', FPV_CAM: '相機與鏡頭', ACTION_CAM: '運動相機', ANTENNA: '天線', GPS: 'GPS' };
+// Six motors in a ring from the front right, front left, left and so on. Neighbours turn opposite ways
+// and are exactly one arm length apart.
+function hexaLayout(armMm, diameter) {
+    const arm = armMm / 25.4, propRadius = diameter / 2;
+    const corners = [60, 120, 180, 240, 300, 0].map(degrees => [arm * Math.cos(degrees * Math.PI / 180), arm * Math.sin(degrees * Math.PI / 180)]);
+    const [a, b] = [corners[1], corners[0]], share = propRadius / arm;
+    return { armMm, propRadius, x: corners[0][0], z: corners[0][1], contactDiameter: arm, clearanceMm: (arm - diameter) * 25.4,
+        corners, armText: `機臂 ${armMm} mm`, wheelbaseMm: armMm * 2, closest: [a, b],
+        gap: [share, 1 - share].map(t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]) };
+}
+
+const KIT_BODY_PARTS = { TOP_PLATE: '機身上板', FPV_CAM: '相機與鏡頭', ACTION_CAM: '運動相機', ANTENNA: '天線', GPS: 'GPS', GIMBAL: '雲台相機', LEGS: '腳架', COVER: '機身上蓋' };
 let kitParts = null;
 
 function kitMaterial(name) {
@@ -2234,22 +2516,27 @@ function kitMaterial(name) {
     }
     const [metalness, roughness, envMapIntensity] = {
         edge: [0.1, 0.72, 0.3], metal: [0.88, 0.32, 1.15], copper: [0.7, 0.36, 0.8], gold: [0.85, 0.3, 1.1],
-        glass: [0.6, 0.08, 1.3], rubber: [0.02, 0.8, 0.3], pcb: [0.2, 0.5, 0.35], plastic: [0.05, 0.5, 0.45]
+        glass: [0.6, 0.08, 1.3], clear: [0, 0.1, 1.2], lamp: [0, 0.3, 0.5], rubber: [0.02, 0.8, 0.3], pcb: [0.2, 0.5, 0.35], plastic: [0.05, 0.5, 0.45]
     }[kind] || [0.05, 0.5, 0.45];
     // Part colours are display (sRGB) values; lighting works on linear ones.
     const material = new THREE.MeshStandardMaterial({ color: new THREE.Color(hex).convertSRGBToLinear(), metalness, roughness });
     material.envMapIntensity = envMapIntensity;
+    if (kind === 'lamp') { material.emissive.copy(material.color); material.emissiveIntensity = 0.9; }
+    if (kind === 'clear') { material.transparent = true; material.opacity = 0.35; }
     return material;
 }
 
+// The light under each arm's motor: red on the aircraft's left, green on its right, white at the back.
+const ARM_LIGHTS = ['#ff2a3c', '#19e06a', '#19e06a', '#f4f7ff', '#f4f7ff', '#ff2a3c'];
+
 // Fresh copy of one named part: colours can be repainted without touching the cached asset.
 // Empty when this kit has no such part, such as separate arms on a one-piece frame.
-function kitPart(name) {
+function kitPart(name, lamp) {
     const group = new THREE.Group();
     group.name = name;
     kitParts.getObjectByName(name)?.traverse(source => {
         if (!source.isMesh) return;
-        const mesh = new THREE.Mesh(source.geometry.clone(), kitMaterial(source.material.name));
+        const mesh = new THREE.Mesh(source.geometry.clone(), kitMaterial(lamp && source.material.name.startsWith('lamp:') ? `lamp:${lamp}` : source.material.name));
         mesh.castShadow = mesh.receiveShadow = true;
         markOrig(mesh);
         group.add(mesh);
@@ -2320,8 +2607,10 @@ function createKitPropeller(blades, radius, pitch, direction, shaftRadius, motor
 function kitPackSize(capacity, cells) {
     const kit = currentKit(), [packL, packW, packH] = kit.pack;
     const ratio = capacity / kit.capacity;
-    const length = THREE.MathUtils.clamp(packL * Math.pow(ratio, 0.4), ...kit.packLength);
-    const width = THREE.MathUtils.clamp(packW * Math.pow(ratio, 0.3), ...kit.packWidth);
+    // From 6S to 12S the cells go end to end as well, so a hexacopter's outline follows the energy.
+    const spread = kit.hexa ? ratio * cells / kit.cells : ratio;
+    const length = THREE.MathUtils.clamp(packL * Math.pow(spread, 0.4), ...kit.packLength);
+    const width = THREE.MathUtils.clamp(packW * Math.pow(spread, 0.3), ...kit.packWidth);
     const height = Math.max(14, packH * packL * packW * ratio * cells / kit.cells / (length * width));
     return { length: length * MM, width: width * MM, height: height * MM };
 }
@@ -2359,17 +2648,20 @@ function buildKitBattery(capacity, cells) {
     group.userData.bodyPart = '電池組';
     const pack = kitPart('PACK');
     pack.name = 'BATTERY';
-    // Lengthwise, the rear face stays by the connector. Crosswise, the pack stays centred.
+    // Lengthwise, the rear face stays by the connector. A hexacopter's cover closes the front, so a longer
+    // pack reaches out at the back instead. Crosswise, the pack stays centred.
+    const rearward = kit.hexa ? Math.max(0, longer) : 0;
     reshapePart(pack, kit.packAcross
         ? (x, y, z) => [spread(x, 0.9) * longer / 2, raise(y), spread(z + packMid, 0.45) * wider]
-        : (x, y, z) => [spread(x, 0.5) * wider, raise(y), z > -packMid ? longer : 0]);
+        : (x, y, z) => [spread(x, 0.5) * wider, raise(y), z > -packMid ? longer - rearward : -rearward]);
     const straps = kitPart('STRAPS');
     reshapePart(straps, kit.packAcross
         ? (x, y, z) => [0, raise(y), above(y) > 0.1 ? spread(z + packMid, 0.45) * wider : 0]
         : (x, y) => [above(y) > 0.1 ? spread(x, 0.6) * wider : 0, raise(y), 0]);
     const leads = kitPart('PACK_LEADS');
     // The crosswise pack's leads leave its left end and follow it out.
-    reshapePart(leads, (x, y) => [kit.packAcross ? -longer / 2 * THREE.MathUtils.clamp((-x - 0.6) / 0.6, 0, 1) : 0, taller * 0.79 * THREE.MathUtils.clamp((above(y) - 0.2) / (0.635 * packH), 0, 1), 0]);
+    reshapePart(leads, (x, y) => [kit.packAcross ? -longer / 2 * THREE.MathUtils.clamp((-x - 0.6) / 0.6, 0, 1) : 0, taller * 0.79 * THREE.MathUtils.clamp((above(y) - 0.2) / (0.635 * packH), 0, 1),
+        -rearward * THREE.MathUtils.clamp(above(y) / 0.3 + 1, 0, 1)]);
     const label = createPackLabel(capacity, cells);
     // On top of the pack, clear of the straps.
     const scale = Math.min(1, width / packW);
@@ -2380,16 +2672,160 @@ function buildKitBattery(capacity, cells) {
     return { group, nodes: [pack, label] };
 }
 
+const slab = (width, height, depth, corner, soft = 0) => {
+    const x = width / 2 - soft, y = height / 2 - soft, r = Math.max(0.1, corner - soft), shape = new THREE.Shape();
+    shape.moveTo(-x + r, -y); shape.lineTo(x - r, -y); shape.absarc(x - r, -y + r, r, -Math.PI / 2, 0);
+    shape.lineTo(x, y - r); shape.absarc(x - r, y - r, r, 0, Math.PI / 2);
+    shape.lineTo(-x + r, y); shape.absarc(-x + r, y - r, r, Math.PI / 2, Math.PI);
+    shape.lineTo(-x, -y + r); shape.absarc(-x + r, -y + r, r, Math.PI, Math.PI * 1.5);
+    const solid = new THREE.ExtrudeGeometry(shape, { depth: depth - 2 * soft, bevelEnabled: soft > 0, bevelThickness: soft, bevelSize: soft, bevelSegments: 4, curveSegments: 8 });
+    return solid.translate(0, 0, soft - depth / 2);
+};
+// Adds solids measured in mm to a part.
+const solidAdder = group => (geometry, material, x = 0, y = 0, z = 0) => {
+    const mesh = new THREE.Mesh(geometry.translate(x, y, z).scale(MM, MM, MM), kitMaterial(material));
+    mesh.castShadow = mesh.receiveShadow = true;
+    markOrig(mesh);
+    group.add(mesh);
+    return mesh;
+};
+
+// The stock gimbal carries one camera. The other heads take its place between the same two arms:
+// [kind, x, y, radius] of each lens, in mm from the middle of the head.
+const CAMERA_HEADS = {
+    dual: { size: [66, 60], shift: -4, lenses: [['zoom', -17, 2, 15], ['thermal', 15, 2, 10.5]] },
+    triple: { size: [74, 66], shift: -8, lenses: [['zoom', -21, 3, 17], ['wide', 14, 16, 8.5], ['thermal', 14, -12, 11]] }
+};
+const STOCK_HEAD = /^(glass|plastic):#(0d0e10|3d2170|15171a|1b1d20|2b2e33|9455f5|7a2f3f|d9dcdf)$/;
+function fitCameraHead(gimbal, kind) {
+    const head = CAMERA_HEADS[kind];
+    if (!head) return;
+    const sources = kitParts.getObjectByName('GIMBAL'), stock = [];
+    sources.traverse(source => { if (source.isMesh) stock.push(STOCK_HEAD.test(source.material.name)); });
+    gimbal.children.filter((_, i) => stock[i]).forEach(mesh => { gimbal.remove(mesh); disposeMesh(mesh); });
+    const group = new THREE.Group(), add = solidAdder(group), [y, z, scale] = currentKit().head, [width, height] = head.size;
+    const round = (radius, length, inner = 0) => inner
+        ? new THREE.LatheGeometry([[inner, -length / 2], [radius - 0.6, -length / 2], [radius, 0.6 - length / 2], [radius, length / 2 - 0.6], [radius - 0.6, length / 2], [inner, length / 2], [inner, -length / 2]]
+            .map(([r, h]) => new THREE.Vector2(r, h)), 48).rotateX(Math.PI / 2)
+        : new THREE.CylinderGeometry(radius, radius, length, 48).rotateX(Math.PI / 2);
+    const middle = head.shift;
+    add(slab(width, height, 54, 13, 4), 'plastic:#d9dcdf', middle, 0, 0);
+    add(slab(width - 7, height - 7, 3, 10, 0.8), 'plastic:#15171a', middle, 0, 27.5);
+    for (let i = -2; i <= 2; i++) add(slab(1.6, 20, 34, 0.7), 'plastic:#33373d', middle - width / 2 + 0.3, 0, i * 5 - 4);   // cooling slots
+    add(slab(20, 2, 26, 0.9), 'metal:#9455f5', middle, height / 2, -4);
+    for (const [lens, x, up, r] of head.lenses) {
+        const long = { zoom: 13, wide: 5, thermal: 8 }[lens], front = 28 + long;
+        add(round(r, long, r - 2.6), lens === 'thermal' ? 'metal:#3a3d42' : 'plastic:#1b1d20', x + middle, up, 28 + long / 2);
+        add(round(r + 0.7, 2.2, r - 1.6), lens === 'thermal' ? 'plastic:#f0701f' : 'metal:#9455f5', x + middle, up, front - 1);
+        // Germanium in front of the thermal sensor looks like bronze; coated glass in front of the others.
+        const glass = new THREE.SphereGeometry(r * 1.7, 40, 12, 0, Math.PI * 2, 0, Math.asin(1 / 1.75)).rotateX(Math.PI / 2);
+        add(glass, { zoom: 'glass:#3d2170', wide: 'glass:#1c2c52', thermal: 'metal:#8a5a3a' }[lens], x + middle, up, front - 2.6 - r * 1.7);
+    }
+    for (const [x, up] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) add(round(1.5, 1.2), 'metal:#8f959d', middle + x * (width / 2 - 7.5), up * (height / 2 - 7.5), 29);
+    group.scale.setScalar(scale);
+    group.position.set(0, y * MM, z * MM);
+    group.updateMatrix();
+    for (const mesh of [...group.children]) { mesh.geometry.applyMatrix4(group.matrix); gimbal.add(mesh); }
+}
+
+// A folding joint on one arm: a clevis on the inner tube, the knuckle on the outer one, and a locking bolt.
+function createFoldJoint({ pivot, height, tube, sleeve }, front) {
+    const inner = new THREE.Group(), outer = new THREE.Group(), still = solidAdder(inner), turning = solidAdder(outer);
+    const across = (radius, length) => new THREE.CylinderGeometry(radius, radius, length, 40).rotateZ(Math.PI / 2), up = (radius, length) => new THREE.CylinderGeometry(radius, radius, length, 40);
+    const clamp = tube + 3, gap = clamp + 1;
+    still(across(clamp, sleeve - 8), 'metal:#9455f5', pivot - 8 - (sleeve - 8) / 2, height, 0);
+    for (const side of [-1, 1]) {
+        still(up(tube + 5, 3), 'metal:#9455f5', pivot, height + side * (gap + 1.5), 0);
+        still(new THREE.BoxGeometry(sleeve - 4, 3, tube * 1.7), 'metal:#9455f5', pivot - 4 - (sleeve - 4) / 2, height + side * (gap + 1.5), 0);
+    }
+    still(up(3, 4), 'metal:#3a3d42', pivot, height + gap + 5, 0);
+    turning(up(tube + 2, 2 * gap - 1), 'metal:#3a3d42', pivot, height, 0);
+    turning(across(clamp, sleeve - 6), 'metal:#9455f5', pivot + 6 + (sleeve - 6) / 2, height, 0);
+    if (front) turning(across(clamp + 0.8, 5), 'plastic:#f0701f', pivot + sleeve - 4, height, 0);   // the two front arms are marked
+    turning(new THREE.BoxGeometry(sleeve * 0.7, 3, 5), 'plastic:#f0701f', pivot + 6 + sleeve * 0.35, height, clamp + 2);                // locking lever
+    return { inner, outer };
+}
+
+// The arms swing backwards in their own plane, one after the other around the frame, like a camera shutter.
+// The propellers have to come off first. This is only a view of the aircraft and is not saved.
+const FOLD_ANGLE = 100 * Math.PI / 180;
+let foldWanted = false, foldAt = 0, foldArms = [];
+function foldedSize(kit, armMm) {
+    const { pivot, pad } = kit.fold, out = armMm - pivot;
+    return { folded: 2 * (Math.hypot(pivot + out * Math.cos(FOLD_ANGLE), out * Math.sin(FOLD_ANGLE)) + pad), open: 2 * (armMm + pad) };
+}
+function poseFold() {
+    const share = foldAt * foldAt * (3 - 2 * foldAt);
+    foldArms.forEach(arm => { arm.rotation.y = -share * FOLD_ANGLE; });
+    propGroups.forEach(prop => { prop.visible = foldAt === 0; });
+    if (rotorOverlay) rotorOverlay.visible = viewerMode === 'top' && foldAt === 0;
+}
+function stepFold() {
+    if (foldAt === Number(foldWanted)) return;
+    foldAt = THREE.MathUtils.clamp(foldAt + (foldWanted ? 1 : -1) / 50, 0, 1);
+    poseFold();
+    if (foldAt === Number(foldWanted) && viewerMode !== 'showcase') frameInspectionView();
+}
+function unfoldNow() {
+    if (!foldWanted && !foldAt) return;
+    foldWanted = false;
+    if (foldAt) { foldAt = 0; poseFold(); }
+    renderFold();
+}
+function toggleFold() {
+    if (!currentKit()?.fold || !droneGroup) return;
+    if (CS.phase !== 'nominal') exitCrashSequence();
+    const fitted = folding;
+    if (!folding) chooseFolding(true);
+    foldWanted = !foldWanted;
+    if (reducedMotion.matches || !has3D) { foldAt = Number(foldWanted); poseFold(); }
+    renderFold();
+    if (!fitted) $('foldNote').textContent = `已裝上折疊座，全機多 ${FOLD_WEIGHT[selectedPreset]} g。` + $('foldNote').textContent;
+}
+function renderFold() {
+    const kit = kitOf(PRESETS[selectedPreset]?.model ?? ''), offered = Boolean(kit?.fold), button = $('foldButton');
+    button.hidden = !offered;
+    $('foldNote').hidden = !offered || !foldWanted;
+    if (!offered) return;
+    button.disabled = !droneGroup;
+    button.setAttribute('aria-pressed', String(foldWanted));
+    $('foldLabel').textContent = foldWanted ? '展開機臂' : '收折機臂';
+    const { folded, open } = foldedSize(kit, Number($('armLength').value));
+    $('foldNote').textContent = `收折約 ${Math.round(folded / 10)} cm，展開 ${Math.round(open / 10)} cm，不含槳。收折前要先拆下螺旋槳。`;
+}
+
+// One box per 15 mm of a part from front to back. The cover tapers, so a single box around it would reach
+// into blades that pass well clear of its nose.
+function sliceBoxes(part, step = 15 * MM) {
+    const slices = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), point = new THREE.Vector3();
+    part.traverse(({ isMesh, geometry }) => {
+        if (!isMesh) return;
+        const { index, attributes: { position } } = geometry;
+        for (let i = 0; i < index.count; i++) {
+            a.fromBufferAttribute(position, index.getX(i));
+            b.fromBufferAttribute(position, index.getX(i % 3 === 2 ? i - 2 : i + 1));
+            const pieces = Math.ceil(Math.abs(a.z - b.z) / step * 2) + 1;
+            for (let k = 0; k <= pieces; k++) {
+                const slice = Math.floor(point.lerpVectors(a, b, k / pieces).z / step);
+                if (!slices.has(slice)) slices.set(slice, new THREE.Box3());
+                slices.get(slice).expandByPoint(point);
+            }
+        }
+    });
+    return [...slices.values()];
+}
+
 function buildProceduralDrone(size) {
     droneGroup = new THREE.Group();
     scene.add(droneGroup);
     const kit = currentKit();
+    setStage(kit);
     const { corners, armMm } = currentLayout(size);
     const amps = parseFloat($('motorAmps').value) || kit.amps;
     const frameScale = 1 + (parseFloat(size) - kit.size) * 0.11;
     const real = currentMotor();
     const motorScale = real ? 1 : THREE.MathUtils.clamp(frameScale * (0.86 + amps / 120) / (0.86 + kit.amps / 120), 0.75, 1.3);
-    const arm = Math.hypot(kit.motorX, kit.motorZ) * MM, stretchFrom = 1.5, stretchTo = 3.6;
+    const arm = Math.hypot(kit.motorX, kit.motorZ) * MM, [stretchFrom, stretchTo] = kit.stretch ?? [1.5, 3.6];
     const seatY = kitHeight(kit.seat);
 
     for (const name of ['FRAME', 'ELECTRONICS', 'ESC_STACK', 'FC_STACK', ...Object.keys(KIT_BODY_PARTS),
@@ -2398,16 +2834,19 @@ function buildProceduralDrone(size) {
         const part = kitPart(name);
         const label = KIT_BODY_PARTS[name] || (name.startsWith('STANDOFF') ? '機身支柱' : null);
         if (label) part.userData.bodyPart = label;
+        if (name === 'GIMBAL') fitCameraHead(part, camera3);
         if (name === 'ESC_STACK' || name === 'FC_STACK') fcNodes.push(part);
         droneGroup.add(part);
     }
 
+    const joint = folding ? kit.fold : null;
+    foldArms = [];
     const arms = corners.map(([cx, cz], i) => {
         const group = new THREE.Group();
         group.rotation.y = -Math.atan2(cz, cx);
         const end = kit.rearX && i > 1 ? '_REAR' : '';
-        const stretched = [kitPart((i % 2 ? 'ARM_B' : 'ARM_A') + end), kitPart('ARM_WIRES' + end)];
-        const tape = kitPart('ARM_TAPE' + end);
+        const stretched = [kitPart((i % 2 && !kit.hexa ? 'ARM_B' : 'ARM_A') + end), kitPart('ARM_WIRES' + end)];
+        const tape = kit.hexa && i > 1 ? new THREE.Group() : kitPart('ARM_TAPE' + end);   // on a hexacopter only the front arms
         const foot = kitPart('ARM_FOOT' + end);
         const motor = new THREE.Group();
         const { base, bell, blade, fit } = real ? createRealMotor(real)
@@ -2419,21 +2858,46 @@ function buildProceduralDrone(size) {
         motor.add(base, bell);
         motorNodes.push(base, bell);
         group.add(...stretched, tape, foot, motor);
+        if (kit.hexa) {   // each ESC rides on its own arm
+            const esc = kitPart('ARM_ESC');
+            foot.add(esc);
+            fcNodes.push(esc);
+            if (kitParts.getObjectByName('ARM_BOLTS')) {
+                const own = !real || real.mount === kit.mount, bolts = own ? kitPart('ARM_BOLTS') : createMotorBolts(real.mount);
+                if (!own) bolts.position.set(arm, seatY, 0);
+                foot.add(bolts, kitPart('ARM_LIGHT', ARM_LIGHTS[i]));
+            }
+        }
+        const inside = [];
+        if (joint) {
+            // The tube and its wires are cut at the joint. Everything beyond it turns about the bolt.
+            const swing = new THREE.Group(), shifted = new THREE.Group(), hinge = createFoldJoint(joint, i < 2);
+            swing.position.x = joint.pivot * MM;
+            shifted.position.x = -joint.pivot * MM;
+            inside.push(...stretched.map(part => kitPart(part.name)));
+            tape.visible = false;
+            shifted.add(...stretched, tape, foot, motor, hinge.outer);
+            swing.add(shifted);
+            group.add(...inside, hinge.inner, swing);
+            foldArms.push(swing);
+        }
         droneGroup.add(group);
         rotorMounts.push({
             position: new THREE.Vector3(cx, seatY + blade * MM * motorScale, cz), direction: i % 2 === 0 ? 1 : -1,
             unitsPerInch: 1, shaftRadius: 0.1 * motorScale, motorScale, bell, fit
         });
-        return { stretched, tape, foot, motor, length: Math.hypot(cx, cz) };
+        return { stretched, inside, tape, foot, motor, length: Math.hypot(cx, cz) };
     });
 
     const builtExtra = kit.adjustable ? armMm * MM - arm : 0;
     // Only the bare middle of each arm stretches; the root clamp and motor pad keep their size.
     const placeArms = extra => {
-        for (const { stretched, tape, foot, motor, length } of arms) {
-            stretched.forEach(part => reshapePart(part, px =>
-                [extra * THREE.MathUtils.clamp((px - stretchFrom) / (stretchTo - stretchFrom), 0, 1), 0, 0]));
-            tape.position.x = extra * 0.58;
+        const reach = px => px + extra * THREE.MathUtils.clamp((px - stretchFrom) / (stretchTo - stretchFrom), 0, 1);
+        const cut = joint && joint.pivot * MM, half = joint && (joint.tube - 2) * MM;
+        for (const { stretched, inside, tape, foot, motor, length } of arms) {
+            stretched.forEach(part => reshapePart(part, px => [(joint ? Math.max(reach(px), cut + half) : reach(px)) - px, 0, 0]));
+            inside.forEach(part => reshapePart(part, px => [Math.min(reach(px), cut - half) - px, 0, 0]));
+            tape.position.x = extra * (kit.tape ?? 0.58);
             foot.position.x = extra;
             motor.position.x = length + extra - builtExtra;
         }
@@ -2456,7 +2920,9 @@ function buildProceduralDrone(size) {
     droneGroup.updateMatrixWorld(true);
     bodyParts = [];
     droneGroup.children.forEach(node => {
-        if (node.userData.bodyPart) bodyParts.push({ name: node.userData.bodyPart, node, ...new THREE.Box3().setFromObject(node) });
+        if (!node.userData.bodyPart) return;
+        const boxes = node.name === 'COVER' ? sliceBoxes(node) : [new THREE.Box3().setFromObject(node)];
+        for (const box of boxes) bodyParts.push({ name: node.userData.bodyPart, node, ...box });
     });
     buildBatteryGroup = buildKitBattery;
     syncBatteryGeometry();
@@ -2471,7 +2937,7 @@ function buildProceduralDrone(size) {
         batCap: $('batCapacity').value,
         batS: $('batS').value,
         motorAmps: $('motorAmps').value,
-        motor: currentMotor()
+        motor: currentMotor(), camera: camera3, folding
     };
 }
 
@@ -2489,6 +2955,7 @@ function onResize() {
 // ===== SIMULATION =====
 const TAG = { ok: '通過', warn: '提醒', danger: '風險' };
 const NUM_IDS = ['customKV','motorAmps','escAmps','batCapacity','batC','batRi','motorEff','droneWeight'];
+const numericFields = () => isHexa({ selectedPreset }) ? [...NUM_IDS, ...HEXA_FIELDS] : NUM_IDS;
 
 
 function fieldError(input) {
@@ -2541,6 +3008,7 @@ function updateModelPreview(config) {
         syncPropellerGeometry(size, layout);
         syncGuards(config);
         syncGps(config);
+        poseFold();
     }
     if (rebuild) frameInspectionView();
     updateViewerTools();
@@ -2564,16 +3032,16 @@ function updateModelPreview(config) {
 }
 
 const FIELD_NAMES = { armValue: '機臂長度', customKV: 'KV 值', motorAmps: '單顆電流上限', escAmps: '電調額定電流',
-    batCapacity: '電池容量', batC: '放電倍率', batRi: '單芯內阻', motorEff: '推力效率', droneWeight: '全機重量' };
-const LOAD_NAMES = { 100: '滿載情境', 55: '高負載情境', 35: '中負載情境', 22: '低負載情境' };
+    batCapacity: '電池容量', batC: '放電倍率', batRi: '單芯內阻', motorEff: '推力效率', droneWeight: '全機重量',
+    escPeak: '電調峰值電流', batPeakC: '電池峰值倍率', payload: '額外載重' };
 // Settings groups, with the fields and checks that belong to each.
 const GROUPS = {
     Frame: { fields: [], checks: ['fc'] },
     Prop: { fields: ['armValue'], checks: ['prop', 'propOverlap', 'bodyOverlap', 'guard'] },
-    Motor: { fields: ['customKV', 'motorAmps'], checks: ['motor'] },
-    Esc: { fields: ['escAmps'], checks: ['esc'] },
-    Bat: { fields: ['batCapacity', 'batC', 'batRi'], checks: ['bat', 'sag'] },
-    Weight: { fields: ['motorEff', 'droneWeight'], checks: ['tw'] }
+    Motor: { fields: ['customKV', 'motorAmps'], checks: ['mount', 'motor'] },
+    Esc: { fields: ['escAmps', 'escPeak'], checks: ['esc'] },
+    Bat: { fields: ['batCapacity', 'batC', 'batPeakC', 'batRi'], checks: ['bat', 'sag'] },
+    Weight: { fields: ['motorEff', 'droneWeight', 'payload'], checks: ['tw'] }
 };
 
 function renderGuardOption(config) {
@@ -2589,6 +3057,39 @@ function renderGuardOption(config) {
     $('guardColors').hidden = !spec;
     $('guardWeight').hidden = !spec;
     $('guardWeight').textContent = spec ? `不含防撞框。加上防撞框後約 ${totalWeight(config)} g，估算以此計算。` : '';
+}
+
+// Settings only hexacopters have, and how much the changed parts weigh.
+function renderHexaFields(config) {
+    const hexa = isHexa(config);
+    for (const id of ['escPeakField', 'peakCField', 'escHexaHelp', 'batHexaHelp', 'partsWeight', 'payloadField', 'mission', 'hexaGear']) $(id).hidden = !hexa;
+    for (const id of ['escHelp', 'batHelp']) $(id).hidden = hexa;
+    renderFold();
+    if (hexa) {
+        const kind = cameraOf(config), { weight, info } = CAMERAS[kind];
+        document.querySelectorAll('[data-camera]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.camera === kind)));
+        $('cameraInfo').textContent = info + (weight ? `比原配多約 ${weight} g。` : '這是原配。');
+        $('folding').checked = folding;
+        $('foldInfo').textContent = `六個折疊座共約 ${FOLD_WEIGHT[config.selectedPreset]} g。搬運時機臂可以收起來。`;
+    }
+    const extra = partsWeight(config) + gearWeight(config);
+    if (hexa) $('partsWeight').textContent = !extra ? '這裡填原配零件的重量。換電池、馬達或電調時會自動加減。'
+        : `這裡填原配零件的重量。換過和加裝的零件${extra > 0 ? '多' : '少'} ${Math.abs(extra)} g，估算用 ${totalWeight(config)} g。`;
+}
+
+function renderMission(config, figures) {
+    const mission = missionFigures(config, figures);
+    $('hoverThrottle').textContent = !mission ? '—' : mission.hover ? `${Math.round(mission.hover)}%` : '飛不起來';
+    setReading($('payloadSpare'), !mission ? '—' : `${(Math.max(0, mission.spare) / 1000).toFixed(2)} kg`);
+    $('lossRatio').textContent = !mission ? '—' : mission.loss.toFixed(2);
+    $('lossNote').hidden = !mission;
+    if (!isHexa(config)) return;
+    $('payloadHelp').textContent = !mission ? '原配的雲台相機已算在全機重量裡。這裡填另外加掛的設備。'
+        : `原配的雲台相機已算在全機重量裡。這裡填另外加掛的設備。${mission.spare > 0 ? `還能再加約 ${mission.spare} g` : `已超過建議載重約 ${-mission.spare} g`}。`;
+    if (!mission) return;
+    $('lossNote').className = { danger: 'help over', warn: 'help caution', ok: 'help' }[mission.lossLevel];
+    $('lossNote').textContent = mission.lossLevel === 'danger' ? '一顆馬達失效時，剩餘推力撐不住機重，會往下掉。'
+        : `${mission.lossLevel === 'warn' ? '一顆馬達失效時只能勉強撐住' : '一顆馬達失效時還撐得住機重'}，懸停油門升到約 ${Math.round(mission.lossHover)}%。轉向控制會變差，應立即降落。`;
 }
 
 function renderSummaries(c) {
@@ -2651,7 +3152,7 @@ function showInvalidFields(errors) {
         if (bad) $('sum' + group).textContent = '';
     }
     $('heroSub').textContent = `${spaced('修正', errors.map(({ id }) => FIELD_NAMES[id]).join('、'))}後更新，3D 維持上一個有效配置`;
-    for (const id of ['ftAggressive', 'ftNormal', 'ftCruise', 'barRatio', 'barTime']) $(id).textContent = '—';
+    for (const id of ['ftAggressive', 'ftNormal', 'ftCruise', 'hoverThrottle', 'payloadSpare', 'lossRatio', 'barRatio', 'barTime']) $(id).textContent = '—';
     $('barCheck').className = 'bad';
     $('barCheck').textContent = `${errors.length} 欄需修正`;
 }
@@ -2659,7 +3160,7 @@ function showInvalidFields(errors) {
 let manualChecks = [];
 function updateSimulation() {
     const errors = [];
-    NUM_IDS.forEach(id => {
+    numericFields().forEach(id => {
         const input = $(id);
         const error = fieldError(input);
         showFieldError(input, error);
@@ -2671,8 +3172,10 @@ function updateSimulation() {
     if (armError) errors.unshift({ id: 'armValue', error: armError });
     const invalid = errors.length > 0;
     updatePresetStatus();
+    renderHexaFields(getConfig());
     renderSummaries(getConfig());
     renderMotorChoice();
+    renderPackFit();
     document.querySelector('main').toggleAttribute('data-invalid', invalid);
     $('results').toggleAttribute('data-invalid', invalid);
     $('viewer').toggleAttribute('data-invalid', invalid);
@@ -2685,6 +3188,8 @@ function updateSimulation() {
         for (const id of ['resultTime', 'resultRatio', 'resultCurrent']) $(id).textContent = '—';
         $('mobileStatus').setAttribute('aria-label', '查看檢查結果');
         $('gapWarning').hidden = $('extendArm').hidden = $('reduceProp').hidden = true;
+        $('lossNote').hidden = true;
+        $('payloadHelp').textContent = '原配的雲台相機已算在全機重量裡。這裡填另外加掛的設備。';
         showInvalidFields(errors);
         evaluateCrashNarrative([]);
         $('buildComparison').hidden = true;
@@ -2693,6 +3198,7 @@ function updateSimulation() {
     }
 
     const config = getConfig();
+    motorBase = config.motorBase ?? null;
     const size   = config.sizeType;
     const batS   = Number(config.batS);
     const kv     = Number(config.customKV);
@@ -2706,10 +3212,13 @@ function updateSimulation() {
 
     const { guard, propOverlap, bodyOverlap, overlapMm, conflicts } = updateModelPreview(config);
     renderGuardOption(config);
+    const figures = calculatePerformance(config);
+    renderMission(config, figures);
     const { maxV, nomV, rpm, tipSpeed, tipKv, batAh, maxDis, totA, peakA, chargedA, reqDis, reqEsc, loadPercent,
-        load, vsag, actualV, pwr, thr1, sagPct, totThr, twRatio, kvMax, kvMin, levels, score } = calculatePerformance(config);
+        load, vsag, actualV, pwr, thr1, sagPct, totThr, full, fullSagPct, twRatio, kvMax, kvMin, levels, score, bursts } = figures;
     rpmGlobal = rpm;
     $('loadAssumption').textContent = `${loadPercent}% × 滿油門 ${load.fullCurrent.toFixed(1)} A，估算每顆 ${load.motorCurrent.toFixed(1)} A、全機 ${load.current.toFixed(1)} A。電調與電池規格檢查採用馬達電流上限，若滿電全油門更高則採用後者。`;
+    if (isHexa(config)) $('loadAssumption').textContent = $('loadAssumption').textContent.replace(/電調與電池規格檢查.*/, '電調與電池分開檢查：一般飛行看額定電流，滿電全油門看短時間峰值。');
     $('propEstimateNote').textContent = '轉速、槳徑、螺距和葉片數都會影響推力與耗電，依原廠滿油門台架數據推算。實測參照另列。';
     const sample = matchedBench(config);
     $('benchStatus').textContent = sample
@@ -2717,17 +3226,17 @@ function updateSimulation() {
         : '選擇原廠測試組合後套用。變更馬達、電池串數或槳規格後，僅顯示相符的樣本。';
 
     let currentRows = '';
-    const flight = estimateEndurance(config);
+    const flight = estimateEndurance(config), assumed = flightFigures(config);
     for (const [id, scenario, name] of [['ftCruise', flight.cruise, '平穩巡航'], ['ftNormal', flight.normal, '一般飛行'], ['ftAggressive', flight.hard, '激烈飛行']]) {
         setReading($(id), flightMinutes(scenario));
         currentRows += `<dt>${name}全機電流</dt><dd>${scenario.current === null ? '—' : `${scenario.current.toFixed(1)} A`}</dd>`;
     }
-    $('flightAssumption').textContent = `續航依全機重量（含電池）和槳徑估算：懸停約 ${Math.round(flight.hoverPower)} W，巡航取 ${FLIGHT.cruise} 倍、一般飛行 ${FLIGHT.normal} 倍，另加機上設備 ${FLIGHT.electronics} W。激烈飛行取滿油門電流的 ${FLIGHT.hardShare * 100}%。動力效率假設 ${FLIGHT.efficiency * 100}%，電池用到剩 ${Math.round(100 - FLIGHT.usable * 100)}%。風、溫度、電池老化和飛法都會改變實際時間。`;
+    $('flightAssumption').textContent = `續航依全機重量（含電池）和槳徑估算：懸停約 ${Math.round(flight.hoverPower)} W，巡航取 ${assumed.cruise} 倍、一般飛行 ${assumed.normal} 倍，另加機上設備 ${assumed.electronics} W。激烈飛行取滿油門電流的 ${assumed.hardShare * 100}%。動力效率假設 ${assumed.efficiency * 100}%，電池用到剩 ${Math.round(100 - assumed.usable * 100)}%。風、溫度、電池老化和飛法都會改變實際時間。`;
     for (const id of ['resultTime', 'barTime']) setReading($(id), flightMinutes(flight.normal));
     setReading($('resultCurrent'), load.inRange ? load.current.toFixed(1) + ' A' : '—');
 
     const { sag: sagLv, motor: rpmLv, prop: propLv, esc: escLv, fc: fcLv, bat: batLv, tw: twLv } = levels;
-    const motorDanger = rpmLv === 'danger', propDanger = propLv === 'danger',
+    const motorDanger = rpmLv === 'danger' || levels.mount === 'danger', propDanger = propLv === 'danger',
           escDanger = escLv === 'danger', fcDanger = fcLv === 'danger', batDanger = batLv === 'danger';
 
     const R = Math.round(rpm).toLocaleString();
@@ -2746,6 +3255,11 @@ function updateSimulation() {
           : close ? `增重約 ${guard.weight} g，槳尖離框太近，建議縮小槳徑。`
           : heavy ? `增重約 ${guard.weight} g，花飛動作會較遲鈍。` : `增重約 ${guard.weight} g，裝得下。`);
     }
+    if (levels.mount) {
+        const { mount } = motorOf(config), kit = currentKit(), holes = [kit.mount, kit.wideMount].filter(Boolean).join(' / ');
+        add('mount', '馬達孔距', levels.mount, `${mount} mm`,
+            levels.mount === 'ok' ? '和機架的馬達座相符。' : `機架是 ${holes} mm，鎖不上。請換孔距相符的馬達。`);
+    }
     add('motor', '馬達轉速', rpmLv, `${R} RPM`,
         rpmLv === 'danger' ? `超出轉速檢查門檻。KV 降到 ${tipKv} 以下，或改用較低電壓的電池。`
       : rpmLv === 'warn'   ? '轉速偏高，注意散熱。'
@@ -2754,23 +3268,32 @@ function updateSimulation() {
         propLv === 'danger' ? `滿電全油門每顆約 ${chargedA.toFixed(1)} A，超過馬達上限 ${mAmps} A。KV 降到 ${kvMax} 以下，或改用較小、螺距較低的槳。`
       : propLv === 'warn'   ? `滿電全油門每顆約 ${chargedA.toFixed(1)} A，略高於馬達上限 ${mAmps} A。建議 KV 降到 ${kvMax} 以下。`
       : `滿電全油門每顆約 ${chargedA.toFixed(1)} A，馬達上限 ${mAmps} A，負載合理。`);
-    add('esc', '電調容量', escLv, `${escA} A`,
+    if (bursts) add('esc', '電調容量', escLv, `${escA} A，峰值 ${bursts.escPeak} A`,
+        escA < bursts.reqRated ? `一般飛行每顆約 ${bursts.each.toFixed(1)} A，額定電流不足。請換額定 ${Math.ceil(bursts.reqRated)} A 以上。`
+      : escLv !== 'ok' ? `滿油門每顆約 ${peakA} A，${escLv === 'danger' ? '超過' : '接近'}電調峰值。請換峰值 ${Math.ceil(reqEsc)} A 以上。`
+      : `一般飛行每顆約 ${bursts.each.toFixed(1)} A，滿油門約 ${peakA} A。${peakA > escA ? '滿油門超過額定，只能短時間使用。' : '都在額定內。'}`);
+    else add('esc', '電調容量', escLv, `${escA} A`,
         escLv === 'danger' ? `低於馬達滿載的 ${peakA} A，可能超出電調能力。請換成 ${Math.ceil(reqEsc)} A 以上。`
       : escLv === 'warn'   ? `餘裕不足，建議換成 ${Math.ceil(reqEsc)} A（馬達 ${peakA} A × 1.2）。`
       : `需要 ${Math.ceil(reqEsc)} A，容量足夠。`);
     add('fc', '飛控電壓', fcLv, `${batS}S，上限 ${fcMaxS}S`,
         fcLv === 'danger' ? '電池超過飛控上限，請核對實際供電規格。' : '電壓相容。');
-    add('bat', '電池放電', batLv, `${maxDis.toFixed(0)} A`,
+    if (bursts) add('bat', '電池放電', batLv, `${maxDis.toFixed(0)} A，峰值 ${bursts.packPeak.toFixed(0)} A`,
+        maxDis < bursts.reqPack ? `一般飛行全機約 ${bursts.flying.toFixed(0)} A，持續放電不足。請換 ${Math.ceil(bursts.reqPack / batAh)}C 以上。`
+      : batLv !== 'ok' ? `滿油門全機約 ${totA} A，${batLv === 'danger' ? '超過' : '接近'}電池峰值。請換峰值 ${Math.ceil(reqDis / batAh)}C 以上，或加大容量。`
+      : `一般飛行全機約 ${bursts.flying.toFixed(0)} A，滿油門約 ${totA} A。${totA > maxDis ? '滿油門超過持續放電，只能短時間使用。' : '都在持續放電內。'}`);
+    else add('bat', '電池放電', batLv, `${maxDis.toFixed(0)} A`,
         maxDis < totA ? `低於馬達總需求 ${totA} A，可能超出放電能力。請換 ${Math.ceil(totA/batAh)}C 以上。`
       : maxDis < reqDis ? `未達 1.2 倍安全餘裕（需 ${reqDis.toFixed(0)} A），可能出現額外壓降。建議換 ${Math.ceil(reqDis/batAh)}C 以上。`
       : `需要 ${reqDis.toFixed(0)} A，放電充足。`);
     add('tw', '推重比', twLv, twRatio.toFixed(2),
         twLv === 'danger' ? '低於目前的推重比門檻。'
+      : isHexa(config)    ? (twLv === 'warn' ? '推力餘裕偏少，載重或強風時會吃力。' : '推力足夠掛著雲台相機平穩飛行。')
       : twLv === 'warn'   ? '適合柔和航拍，花飛會吃力。'
       : twRatio > 9.0     ? '競速等級的動力，油門收著用。'
       : '動力充沛，適合花式飛行。');
-    add('sag', '電壓壓降', sagLv, `${sagPct.toFixed(1)}%`,
-        sagLv === 'danger' ? `工況電壓估算為 ${actualV.toFixed(2)} V，推力明顯下降。請換低內阻電池（每芯 5 mΩ 以下）或降低串數。`
+    add('sag', '電壓壓降', sagLv, `${fullSagPct.toFixed(1)}%`,
+        sagLv === 'danger' ? `滿油門電壓估算為 ${full.voltage.toFixed(2)} V，推力明顯下降。請換低內阻電池（每芯 5 mΩ 以下）或降低串數。`
       : sagLv === 'warn'   ? '壓降略高，建議換低內阻電池。'
       : '在合理範圍內。');
 
@@ -2782,18 +3305,18 @@ function updateSimulation() {
     const passed = checks.filter(c => c.lv === 'ok');
     renderIssues(sorted.filter(c => c.lv !== 'ok').map(c => issueHtml(c.t, c.v, c.m, c.lv,
         c.id === 'propOverlap' ? '<button type="button" class="link" data-inspect="propOverlap">俯視並調整</button>' :
-        `<button type="button" class="link" data-fix="${fixFor(c.id)[1]}">${fixFor(c.id)[0]}</button><button type="button" class="link quiet" data-inspect="${c.id}">在 3D 中查看</button>`)));
+        `<button type="button" class="link" data-fix="${fixFor(c.id)[1]}">${fixFor(c.id)[0]}</button>${powerPackButton(config, c.id)}<button type="button" class="link quiet" data-inspect="${c.id}">在 3D 中查看</button>`)));
     $('passList').innerHTML = passed.map(c => `<li><div class="row"><b>${c.t}</b><span>${c.v}</span></div><p>${c.m}</p></li>`).join('');
     $('passCount').textContent = `${passed.length} 項通過`;
     $('passed').hidden = !passed.length;
 
     const nD = checks.filter(c => c.lv === 'danger').length;
     const nW = checks.filter(c => c.lv === 'warn').length;
-    $('scoreVal').textContent = load.inRange ? score : '—';
+    $('scoreVal').textContent = full.inRange ? score : '—';
     const level = nD ? 'bad' : nW ? '' : 'ok';
     $('gradeText').className = `verdict ${level}`;
     $('gradeText').textContent = nD ? `${nD} 項未通過` : nW ? `${nW} 項需要留意` : '通過目前檢查';
-    $('gradeSub').textContent = !load.inRange ? '工況超出估算範圍，部分數字無法估算。'
+    $('gradeSub').textContent = !full.inRange ? '工況超出估算範圍，部分數字無法估算。'
         : nD ? (nW ? `另有 ${nW} 項提醒` : '其他項目都通過')
         : nW ? '沒有未通過的項目' : '沒有需要處理的項目';
     $('barCheck').className = level || 'warn';
@@ -2806,15 +3329,20 @@ function updateSimulation() {
 
     // — Hero: thrust/weight —
     $('hero').classList.toggle('alert', twLv === 'danger');
-    $('heroNum').innerHTML = load.inRange ? `${twRatio.toFixed(2)}<small>:1</small>` : '—';
-    $('heroSub').textContent = load.inRange ? LOAD_NAMES[loadPercent] : '超出估算範圍';
-    $('resultRatio').textContent = $('barRatio').textContent = load.inRange ? twRatio.toFixed(2) : '—';
+    $('heroNum').innerHTML = full.inRange ? `${twRatio.toFixed(2)}<small>:1</small>` : '—';
+    $('heroSub').textContent = full.inRange ? '滿載情境' : '超出估算範圍';
+    $('resultRatio').textContent = $('barRatio').textContent = full.inRange ? twRatio.toFixed(2) : '—';
     $('mobileStatus').setAttribute('aria-label', propOverlap ? '槳盤干涉，俯視並調整' : '查看檢查結果');
 
     // — Context scale: marker position + light up the band we're in —
-    const SCALE_MAX = 14;
+    const SCALE_MAX = 14, hexa = isHexa(config);
+    $('quadScale').hidden = hexa;
+    $('hexaScale').hidden = !hexa;
     $('hsMarker').style.left = `calc(${(Math.min(twRatio, SCALE_MAX) / SCALE_MAX * 100).toFixed(2)}% - 1px)`;
-    const band = twRatio < 2 ? 'bad' : twRatio < 4 ? 'warn' : twRatio <= 9 ? 'ok' : 'hot';
+    // The hexacopter's four bands are equally wide, so its marker moves from band to band.
+    const steps = [0, 1.5, 2, 4, 6], at = Math.max(0, steps.findLastIndex(from => twRatio >= from));
+    $('hexaMarker').style.left = `calc(${((at + (at < 4 ? (twRatio - steps[at]) / (steps[at + 1] - steps[at]) : 0)) * 25).toFixed(2)}% - 1px)`;
+    const band = hexa ? ['bad', 'warn', 'ok', 'hot', 'hot'][at] : twRatio < 2 ? 'bad' : twRatio < 4 ? 'warn' : twRatio <= 9 ? 'ok' : 'hot';
     document.querySelectorAll('.scale [data-band]').forEach(s => s.classList.toggle('on', s.dataset.band === band));
 
     // — Numbers block —
@@ -2844,7 +3372,7 @@ function updateSimulation() {
     if (twRatio <= 1) {
         $('altInfo').textContent = '推重比 ≤ 1，無法起飛';
     } else {
-        a = Math.min(100, Math.round(((twRatio - 1) / 11) * 100));
+        a = Math.min(100, Math.round(((twRatio - 1) / (hexa ? 4 : 11)) * 100));
         const saving = Math.round(weight * 0.1);
         $('altInfo').textContent = `減重 ${saving}g 約可提升 ${((saving / weight) * a * 0.9).toFixed(1)}%`;
     }
@@ -2864,7 +3392,7 @@ function updateSimulation() {
         `<dt>單顆推力</dt><dd>${Math.round(thr1)} g</dd>` +
         `<dt>總推力</dt><dd>${Math.round(totThr)} g</dd>` +
         `<dt>全機重量</dt><dd>${weight} g</dd>` +
-        `<dt>推重比</dt><dd>${twRatio.toFixed(2)}</dd>` +
+        `<dt>滿油門推重比</dt><dd>${twRatio.toFixed(2)}</dd>` +
         `<dt>空載轉速</dt><dd>${maxV.toFixed(1)} V × ${kv} KV</dd>` + currentRows
         : '<dt>工況</dt><dd>超出估算範圍</dd>';
 
@@ -2874,7 +3402,8 @@ function updateSimulation() {
     const real = propModel(), paired = real && propInch === Number(PRESETS[selectedPreset].diameter)
         && pitch === real.pitch && bladeCount === real.blades;
     $('propRecommend').textContent = paired ? '' : `建議 ${propInch}" 槳，${pitchRec}，${bladeTxt[bladeCount]}`;
-    $('propInfo').textContent = !real ? '' : paired ? `葉形參照 ${real.name}。` : `葉形參照 ${real.name}，已依目前設定調整。`;
+    $('propInfo').textContent = !real ? '' : real.outline === false ? `規格照 ${real.name}。原廠沒有公開輪廓，葉形是估計。`
+        : paired ? `葉形參照 ${real.name}。` : `葉形參照 ${real.name}，已依目前設定調整。`;
     $('propSource').hidden = !real;
     if (real) $('propSource').href = real.url;
 
@@ -2888,10 +3417,14 @@ function updateSimulation() {
 
     // ===== slider recommended zones =====
     setZone('kvSlider',  { min: kvMin, max: kvMax });
-    setZone('escSlider', { min: Math.ceil(reqEsc), max: parseFloat($('escSlider').max) });
+    setZone('escSlider', { min: Math.ceil(bursts?.reqRated ?? reqEsc), max: parseFloat($('escSlider').max) });
     // battery C: need maxDis >= reqDis → C >= reqDis / batAh
-    const minC = Math.ceil(reqDis / batAh);
+    const minC = Math.ceil((bursts?.reqPack ?? reqDis) / batAh);
     setZone('cSlider',   { min: minC, max: parseFloat($('cSlider').max) });
+    if (bursts) {
+        setZone('escPeakSlider', { min: Math.ceil(reqEsc), max: Number($('escPeakSlider').max) });
+        setZone('peakCSlider', { min: Math.ceil(reqDis / batAh), max: Number($('peakCSlider').max) });
+    }
     // battery internal resistance: lower is better; "ok" band is 1–5 mΩ
     setZone('riSlider',  { min: parseFloat($('riSlider').min), max: 5 });
 
@@ -2930,7 +3463,7 @@ const AUTOPSY_META = {
         label: '電調燒毀',
         narr: '估算需求超過輸入的電調額定電流，可能出現過熱或保護。',
         node: () => componentGroups().esc[0],
-        fix: (s) => '升級到 <b>' + s.escNeed + 'A</b> 以上的電調（馬達 ' + s.motorA + 'A × 1.2）。',
+        fix: (s) => s.bursts ? '換成峰值 <b>' + s.escNeed + 'A</b> 以上的電調。' : '升級到 <b>' + s.escNeed + 'A</b> 以上的電調（馬達 ' + s.motorA + 'A × 1.2）。',
     },
     fc: {
         label: '飛控被電壓擊穿',
@@ -2942,7 +3475,7 @@ const AUTOPSY_META = {
         label: '電池熱失控',
         narr: '估算需求超過輸入的電池放電能力，可能壓降或過熱。',
         node: () => batNodes[0],
-        fix: (s) => '換 <b>' + s.cNeed + 'C</b> 以上的電池。目前 ' + s.cHave + 'C × ' + s.cap + 'mAh 無法支撐這組馬達。',
+        fix: (s) => s.bursts ? '換成峰值 <b>' + s.cNeed + 'C</b> 以上的電池，或加大容量。' : '換 <b>' + s.cNeed + 'C</b> 以上的電池。目前 ' + s.cHave + 'C × ' + s.cap + 'mAh 無法支撐這組馬達。',
     },
     tw: {
         label: '動力不足墜機',
@@ -2966,13 +3499,13 @@ function worldPosOf(node, out) {
 }
 function computeSuspectSnapshot(key) {
     const batS   = $('batS').value;
-    const { kvMax: kvSafe, peakA } = calculatePerformance(getConfig());
+    const { kvMax: kvSafe, peakA, reqEsc, bursts } = calculatePerformance(getConfig());
     const cap    = parseFloat($('batCapacity').value);
-    const totA   = peakA * 4;
+    const totA   = peakA * motorCount(getConfig());
     const reqDis = totA * 1.2;
     return {
-        batS, motorA: peakA, kvSafe,
-        escNeed: Math.ceil(peakA * 1.2),
+        batS, motorA: peakA, kvSafe, bursts,
+        escNeed: Math.ceil(reqEsc),
         cNeed:   Math.ceil(reqDis / (cap / 1000)),
         cHave:   $('batC').value,
         cap:     cap,
@@ -2985,6 +3518,7 @@ function startCrashSequence(key) {
     const meta = AUTOPSY_META[key];
     const focusNode = meta?.node();
     if (!camera || !droneGroup || !focusNode || key !== riskDemoKey || reducedMotion.matches || viewerMode !== 'showcase') return;
+    unfoldNow();
     CS.phase = 'zoom'; CS.frame = 0;
     const target = worldPosOf(focusNode);
     CS.suspect = { key, meta, target };
@@ -2994,7 +3528,7 @@ function startCrashSequence(key) {
     CS.lookFrom = controls ? controls.target.clone() : new THREE.Vector3(0, 2, 0);
 
     const dir = CS.camFrom.clone().sub(target).normalize();
-    CS.camTo  = target.clone().add(dir.multiplyScalar(5.5)).add(new THREE.Vector3(0, 1.2, 0));
+    CS.camTo  = target.clone().add(dir.multiplyScalar(5.5 * stageSize)).add(new THREE.Vector3(0, 1.2, 0));
     CS.lookTo = target.clone();
 
     CS.angVel = new THREE.Vector3();
@@ -3011,8 +3545,8 @@ function advancePhase(next) {
         setCrashCaption('示意情境：失去控制');
         CS.camFrom  = camera.position.clone();
         CS.lookFrom = controls.target.clone();
-        CS.camTo  = new THREE.Vector3(14, 10, 20);
-        CS.lookTo = new THREE.Vector3(0, 2, 0);
+        CS.camTo  = new THREE.Vector3(14, 10, 20).multiplyScalar(stageSize);
+        CS.lookTo = new THREE.Vector3(0, 2 + stageLift, 0);
     } else if (next === 'impact') {
         setCrashCaption('示意情境：接觸地面');
     } else if (next === 'autopsy') {
@@ -3075,8 +3609,8 @@ function nominalTick() {
     droneGroup.position.x = 0;
     droneGroup.rotation.y = frame * 0.006;
     droneGroup.rotation.x = 0; droneGroup.rotation.z = 0;
-    camera.position.y += ((currentDroneY + 15) - camera.position.y) * 0.03;
-    if (controls) controls.target.y += (currentDroneY - controls.target.y) * 0.03;
+    camera.position.y += ((currentDroneY + stageLift + 15 * stageSize) - camera.position.y) * 0.03;
+    if (controls) controls.target.y += (currentDroneY + stageLift - controls.target.y) * 0.03;
     propAngle += Math.max(0.06, Math.min(0.45, (rpmGlobal - 10000) / 40000 * 0.39 + 0.06));
     rotatePropellers();
 }
@@ -3198,6 +3732,7 @@ function animate(now) {
     renderRequest = requestAnimationFrame(animate);
     frame++;
     if (droneGroup) {
+        stepFold();
         switch (CS.phase) {
             case 'nominal':
                 if (viewerMode === 'showcase' && !reducedMotion.matches) nominalTick();
@@ -3280,6 +3815,7 @@ document.addEventListener('DOMContentLoaded', function() {
     bindQuickSheet();
     if (!loadConfig()) applyPreset('freestyle4s');
     loadBuildLibrary();
+    showHexaTip();
     document.querySelector('.preset-cards').addEventListener('keydown', handlePresetKey);
     for (const id of ['armLength', 'quickArm', 'armValue']) {
         const input = $(id);
