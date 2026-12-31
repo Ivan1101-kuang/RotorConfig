@@ -202,6 +202,18 @@ const FlightWorld = (() => {
         box(-30, 12, 14, 7, 0, 3.2, 'sheet', 1); box(-30, 22, 6.1, 2.44, 0, 2.6, 'container', 3); box(-22, 22, 6.1, 2.44, 0, 2.6, 'container', 1); box(-26, 22, 6.1, 2.44, 2.6, 5.2, 'container', 2);
         box(34, 30, 1.2, 1.2, 0, 7, 'yellow'); box(42, 30, 1.2, 1.2, 0, 7, 'yellow'); box(38, 30, 9.2, 1.2, 7, 8.2, 'yellow'); pillar(-12, 14, 0.12, 6, 'leg');
         cars.push({ x: -44, z: 14, side: 1, tint: 3 }, { x: -48, z: 14, side: 1, tint: 1 });
+        // Race tents, tables and gear beside the start; "prop" names the model in flight-props.js.
+        const prop = (name, x, z, w, d, height, turn = 0, tint = '#ffffff', y = 0) => boxes.push({ x, z, w, d, y, height, kind: 'prop', prop: name, turn, tint });
+        [[-12.5, 15, '#6a3fc0'], [-8, 15.4, '#e9e6dc'], [9.5, 15, '#d8541f']].forEach(([x, z, tint]) => {
+            prop('tent', x, z, 3.1, 3.1, 2.46, 0, tint, 2.02); boxes.push({ x, z, w: 1.7, d: 1.7, y: 2.46, height: 2.95, kind: 'prop' });
+            for (const a of [-1.46, 1.46]) for (const b of [-1.46, 1.46]) pillars.push({ x: x + a, z: z + b, radius: 0.04, height: 2.3, kind: 'prop' });
+            prop('table', x, z - 0.7, 1.8, 0.75, 0.94);
+            prop('chair', x - 0.5, z + 0.35, 0.5, 0.5, 0.92, 2.9, '#2f6a8f'); prop('chair', x + 0.5, z + 0.4, 0.5, 0.5, 0.92, 3.3, '#2f6a8f');
+        });
+        prop('generator', 13.4, 15.6, 2.2, 1, 1.35, 0, '#e0a92e'); prop('crate', -4.9, 15.8, 1.2, 0.8, 0.97); prop('crate', -4.9, 16.9, 1.2, 0.8, 0.97); prop('pallets', 12.4, 18.3, 1.2, 0.8, 0.72);
+        for (const x of [-13.4, -10.9, -8.4, -5.9, 6.1, 8.6, 11.1, 13.6]) box(x, 11.6, 2.4, 0.6, 0, 0.86, 'barrier');
+        for (const [x, z] of [[14.8, 18.4], [15.5, 18.6], [15.1, 19.1]]) pillar(x, z, 0.3, 0.9, 'drum');
+        for (const [x, z] of [[-15.3, 11.6], [-3.9, 11.6], [4.1, 11.6], [15.6, 11.6]]) pillars.push({ x, z, radius: 0.1, height: 3.6, kind: 'prop', prop: 'flag', tint: x % 2 > 0 ? '#e9e6dc' : '#6a3fc0' });
 
         // ----- Trees: woods where the noise is high, single ones elsewhere -----
         const outside = boxes.filter(b => b.x > -110 || b.x < -500 || b.z < 80 || b.z > 460);      // the town is flat land, which is left out anyway

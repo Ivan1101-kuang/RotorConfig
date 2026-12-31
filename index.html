@@ -14,7 +14,7 @@
         .preset-card { min-width: 0; }
         :where(.preset-photo) { width: 100%; height: auto; }
     </style>
-    <link rel="stylesheet" href="src/site.css?v=19ab40d6fdfc">
+    <link rel="stylesheet" href="src/site.css?v=62b04b1496dc">
 </head>
 <body>
     <svg class="icon-defs" aria-hidden="true" width="0" height="0">
@@ -61,7 +61,7 @@
         <div class="preset-cards" role="radiogroup" aria-labelledby="configTitle">
             <div class="preset-slot" role="presentation"><button type="button" class="preset-card" data-preset-card="freestyle4s" role="radio" aria-checked="false" onclick="selectAircraft('freestyle4s')"><img class="preset-photo" src="thumbnails/freestyle4s.png" width="360" height="208" alt=""><b>5" Freestyle</b><span class="pc-spec"></span></button><button type="button" class="preset-reset" data-preset-reset="freestyle4s" disabled onclick="resetPreset(this)" aria-label="恢復預設 5&quot; Freestyle" title="恢復預設"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-reset"/></svg></button></div>
             <div class="preset-slot" role="presentation"><button type="button" class="preset-card" data-preset-card="race6s" role="radio" aria-checked="false" onclick="selectAircraft('race6s')"><img class="preset-photo" src="thumbnails/race6s.png" width="360" height="208" alt=""><b>5" Race</b><span class="pc-spec"></span></button><button type="button" class="preset-reset" data-preset-reset="race6s" disabled onclick="resetPreset(this)" aria-label="恢復預設 5&quot; Race" title="恢復預設"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-reset"/></svg></button></div>
-            <div class="preset-slot" role="presentation"><button type="button" id="longRangeCard" class="preset-card" data-preset-card="cine7s" role="radio" aria-checked="false" onclick="selectAircraft(this.dataset.presetCard)"><img id="longRangePhoto" class="preset-photo" src="thumbnails/cine7s.png" width="360" height="208" alt=""><b id="longRangeName">7" Long Range</b><span id="longRangeSpec" class="pc-spec"></span></button><button type="button" id="longRangeReset" class="preset-reset" data-preset-reset="cine7s" disabled onclick="resetPreset(this)" aria-label="恢復預設 7&quot; Long Range" title="恢復預設"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-reset"/></svg></button><span class="hexa-fire" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><b></b><b></b><b></b></span><button type="button" id="hexaMode" class="hexa-mode" aria-pressed="false" onclick="toggleHexa()" aria-label="切換六軸" title="切換六軸"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 12L19.45 16.30"/><circle cx="19.45" cy="16.30" r="2.5" fill="var(--hx)"/><path d="M12 12L12.00 20.60"/><circle cx="12.00" cy="20.60" r="2.5" fill="var(--hx)"/><path d="M12 12L4.55 16.30"/><circle cx="4.55" cy="16.30" r="2.5" fill="var(--hx)"/><path d="M12 12L4.55 7.70"/><circle cx="4.55" cy="7.70" r="2.5" fill="var(--hx)"/><path d="M12 12L12.00 3.40"/><circle cx="12.00" cy="3.40" r="2.5" fill="var(--hx)"/><path d="M12 12L19.45 7.70"/><circle cx="19.45" cy="7.70" r="2.5" fill="var(--hx)"/><circle cx="12" cy="12" r="2.7" fill="currentColor"/></svg></button><span id="hexaTip" class="hexa-tip" hidden>切換六軸</span></div>
+            <div class="preset-slot" role="presentation"><button type="button" id="longRangeCard" class="preset-card" data-preset-card="cine7s" role="radio" aria-checked="false" onclick="selectAircraft(this.dataset.presetCard)"><img id="longRangePhoto" class="preset-photo" src="thumbnails/cine7s.png" width="360" height="208" alt=""><b id="longRangeName">7" Long Range</b><span id="longRangeSpec" class="pc-spec"></span></button><button type="button" id="longRangeReset" class="preset-reset" data-preset-reset="cine7s" disabled onclick="resetPreset(this)" aria-label="恢復預設 7&quot; Long Range" title="恢復預設"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-reset"/></svg></button><span class="hexa-glow" aria-hidden="true"></span><button type="button" id="hexaMode" class="hexa-mode" aria-pressed="false" onclick="toggleHexa()" aria-label="切換六軸" title="切換六軸"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 12L19.45 16.30"/><circle cx="19.45" cy="16.30" r="2.5" fill="var(--hx)"/><path d="M12 12L12.00 20.60"/><circle cx="12.00" cy="20.60" r="2.5" fill="var(--hx)"/><path d="M12 12L4.55 16.30"/><circle cx="4.55" cy="16.30" r="2.5" fill="var(--hx)"/><path d="M12 12L4.55 7.70"/><circle cx="4.55" cy="7.70" r="2.5" fill="var(--hx)"/><path d="M12 12L12.00 3.40"/><circle cx="12.00" cy="3.40" r="2.5" fill="var(--hx)"/><path d="M12 12L19.45 7.70"/><circle cx="19.45" cy="7.70" r="2.5" fill="var(--hx)"/><circle cx="12" cy="12" r="2.7" fill="currentColor"/></svg></button><span id="hexaTip" class="hexa-tip" hidden>切換六軸</span></div>
             <div class="preset-slot" role="presentation"><button type="button" class="preset-card" data-preset-card="tiny35" role="radio" aria-checked="false" onclick="selectAircraft('tiny35')"><img class="preset-photo" src="thumbnails/tiny35.png" width="360" height="208" alt=""><b>3.5" Tiny</b><span class="pc-spec"></span></button><button type="button" class="preset-reset" data-preset-reset="tiny35" disabled onclick="resetPreset(this)" aria-label="恢復預設 3.5&quot; Tiny" title="恢復預設"><svg class="icon" aria-hidden="true" focusable="false"><use href="#icon-reset"/></svg></button></div>
         </div>
         <div class="hexa-size" id="hexaSize" role="group" aria-labelledby="hexaSizeLabel" hidden>
@@ -647,13 +647,14 @@
 <script src="src/calculations.js?v=4bb8b090f097"></script>
 <script src="src/motors.js?v=9ea754040dd9"></script>
 <script src="src/props.js?v=8ba6782c8d41"></script>
-<script src="src/app.js?v=55bb6c22c3b6"></script>
-<script src="src/flight-world.js?v=dc9c1c23df09"></script>
+<script src="src/app.js?v=09c8d6cfb23c"></script>
+<script src="src/flight-world.js?v=9b5760ea994d"></script>
 <script src="src/flight-maps.js?v=1465fb32948b"></script>
 <script src="src/flight-details.js?v=7f02e06cbb8e"></script>
-<script src="src/flight-scenery.js?v=883df60033f6"></script>
-<script src="src/flight.js?v=60801e147b37"></script>
-<script src="src/language.js?v=1de051092b9a"></script>
+<script src="src/flight-props.js?v=6716fe4433cd"></script>
+<script src="src/flight-scenery.js?v=fbbc78980760"></script>
+<script src="src/flight.js?v=15855852cb73"></script>
+<script src="src/language.js?v=92e92091c890"></script>
 <script src="src/manual.js?v=a386e06f69e7"></script>
 </body>
 </html>

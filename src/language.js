@@ -211,7 +211,6 @@ GPS 不會幫忙停住=GPS does not stop it for you
 充裕=Ample
 雲台相機=Gimbal camera
 腳架=Landing legs
-機身上蓋=Body cover
 推力餘裕偏少，載重或強風時會吃力=Little thrust to spare; it will struggle with a load or strong wind
 推力足夠掛著雲台相機平穩飛行=Enough thrust to fly steadily with the gimbal camera
 電調與電池分開檢查：一般飛行看額定電流，滿電全油門看短時間峰值=ESC and battery are checked twice: ordinary flight against their continuous ratings, full throttle on a full pack against their short-time peaks

@@ -1003,39 +1003,13 @@ html[data-hexa] #viewer::after { color: #5b36a8; }
 html[data-hexa] #openFlight:focus-visible { outline-color: #b98cff; }
 .preset-card[data-preset-card^="hexa"], .preset-slot:has([data-preset-card^="hexa"]) { --aircraft: #b98cff; }
 
-/* Purple fire behind the hexacopter icon */
-.hexa-fire { display: none; position: absolute; left: -4px; top: -24px; width: 56px; height: 66px; pointer-events: none; }
-html[data-hexa] .hexa-fire { display: block; }
-.hexa-fire::before { content: ""; position: absolute; inset: 6px -10px -10px; background: radial-gradient(closest-side, #a04dff9c, #a04dff00); }
-.hexa-fire i {
-    position: absolute; bottom: 4px; left: var(--x); width: var(--w); height: var(--fire);
-    background: linear-gradient(to top, #fff2ff 4%, #f0b0ff 22%, #b455ff 52%, #6d28e0 82%, #4a14b000);
-    clip-path: path("M10 44C3 44 0 37 2 29C4 21 9 17 8 0C15 8 21 20 20 31C20 39 16 44 10 44Z");
-    transform-origin: 50% 100%; opacity: .95;
-}
-.hexa-fire i:nth-child(1) { --x: 0; --w: 20px; --fire: 44px; }
-.hexa-fire i:nth-child(2) { --x: 17px; --w: 20px; --fire: 44px; bottom: 20px; }
-.hexa-fire i:nth-child(3) { --x: 35px; --w: 20px; --fire: 44px; }
-.hexa-fire i:nth-child(4) { --x: 7px; --w: 20px; --fire: 44px; bottom: 13px; }
-.hexa-fire i:nth-child(5) { --x: 28px; --w: 20px; --fire: 44px; bottom: 15px; }
-.hexa-fire b { position: absolute; bottom: 34px; left: 14px; width: 4px; height: 4px; border-radius: 50%; background: #f2c4ff; opacity: 0; }
-.hexa-fire b:nth-of-type(2) { left: 28px; }
-.hexa-fire b:nth-of-type(3) { left: 40px; }
-@media (max-width: 767px) { .hexa-fire { left: -2px; } }
-@media (prefers-reduced-motion: no-preference) {
-    .hexa-fire { animation: hexa-ignite .55s ease-out; transform-origin: 50% 90%; }
-    .hexa-fire i { animation: hexa-flame .9s ease-in-out infinite alternate; }
-    .hexa-fire i:nth-child(2) { animation-duration: .7s; animation-delay: -.3s; }
-    .hexa-fire i:nth-child(3) { animation-duration: 1.05s; animation-delay: -.6s; }
-    .hexa-fire i:nth-child(4) { animation-duration: .8s; animation-delay: -.15s; }
-    .hexa-fire i:nth-child(5) { animation-duration: .95s; animation-delay: -.45s; }
-    .hexa-fire b { animation: hexa-spark 1.6s ease-out infinite; }
-    .hexa-fire b:nth-of-type(2) { animation-delay: .55s; }
-    .hexa-fire b:nth-of-type(3) { animation-delay: 1.1s; }
-}
-@keyframes hexa-ignite { 0% { opacity: 0; transform: scale(.3); } 55% { opacity: 1; transform: scale(1.4); } 100% { transform: none; } }
-@keyframes hexa-flame { from { transform: scale(1, .78) skewX(5deg); } to { transform: scale(.88, 1.08) skewX(-5deg); } }
-@keyframes hexa-spark { 0% { opacity: 0; transform: none; } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(5px, -34px) scale(.4); } }
+/* Purple glow behind the hexacopter icon */
+.hexa-glow { display: none; position: absolute; left: -18px; top: -18px; width: 84px; height: 84px; pointer-events: none;
+    background: radial-gradient(closest-side, #6f1fff 45%, #7c2effb8 60%, #8a3dff4d 80%, #8a3dff00); }
+html[data-hexa] .hexa-glow { display: block; }
+@media (prefers-reduced-motion: no-preference) { .hexa-glow { animation: hexa-glow 2.8s ease-in-out infinite alternate; } }
+@media (max-width: 767px) { .hexa-glow { left: -16px; } }
+@keyframes hexa-glow { from { opacity: .6; } to { opacity: 1; } }
 
 /* Test flight */
 html:has(#flight[open]) { overflow: hidden; }

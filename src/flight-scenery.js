@@ -33,6 +33,7 @@ const FlightScenery = (() => {
     const GLOW = { glass: [4, 4], flats: [2, 2], works: [4, 1], brickworks: [1, 1], plaster: [1, 1], shop: [1, 1], train: [1, 1] };
     const night = { value: 0 }, centre = { value: { x: 0, y: 0, z: 0 } }, clock = { value: 0 };
     const details = FlightDetails({ matte, linear: hex => linear(hex), picture: (...rest) => picture(...rest), random: seed => random(seed), night, centre, clock, fine: () => FINE });
+    const props = FlightProps({ details, matte, linear: hex => linear(hex), night, wearMap: () => wearMap(), fine: () => FINE });
     let panes = null;      // collects the windows while a picture is drawn
 
     // ----- Drawing tools -----
@@ -104,6 +105,52 @@ const FlightScenery = (() => {
         map.encoding = THREE.LinearEncoding;
         return map;
     }
+    // Soft patches for wear and dirt, shared by everything
+    let patches = null;
+    const wearMap = () => {
+        if (patches) return patches;
+        patches = picture(256, 256, g => { const image = g.createImageData(256, 256); for (let j = 0, k = 0; j < 256; j++) for (let i = 0; i < 256; i++, k += 4) image.data.fill(noise(i, j) * 255, k, k + 3), image.data[k + 3] = 255; g.putImageData(image, 0, 0); });
+        patches.encoding = THREE.LinearEncoding;
+        return patches;
+    };
+    // How rough and how metallic each spot is (green and blue): cracks, joints and dirt are dull, trodden and wiped places shine, rust is no metal.
+    function polish(texture, rough, metal) {
+        const from = texture.image, w = 256, h = Math.max(4, Math.round(256 * from.height / from.width));
+        const map = picture(w, h, g => {
+            g.drawImage(from, 0, 0, w, h);
+            const image = g.getImageData(0, 0, w, h), { data } = image;
+            let mean = 0;
+            for (let i = 0; i < data.length; i += 4) mean += data[i + 1];
+            mean /= data.length / 4;
+            for (let y = 0, k = 0; y < h; y++) for (let x = 0; x < w; x++, k += 4) {
+                const dirt = (mean - data[k + 1]) / 255, brown = Math.min(1, Math.max(0, (data[k] - data[k + 2] - 24) / 60));
+                data[k + 1] = 255 * Math.max(0.05, Math.min(1, rough + dirt * 0.8 + (noise(x * 2 + 90, y * 2) - 0.5) * 0.3 + brown * metal * 0.5));
+                data[k + 2] = 255 * metal * (1 - brown);
+            }
+            g.putImageData(image, 0, 0);
+        });
+        map.encoding = THREE.LinearEncoding;
+        return map;
+    }
+    // Patches many metres wide, laid over the repeating pictures, and walls that are dirtier near the ground.
+    const HOMELY = ['boards', 'wood', 'wall', 'card', 'cloth', 'books'];
+    function weather(coat) {
+        coat.onBeforeCompile = shader => {
+            shader.uniforms.wear = { value: wearMap() };
+            shader.vertexShader = 'varying vec3 place; varying float level;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+                place = (modelMatrix * vec4(position, 1.0)).xyz; level = abs(normalize(mat3(modelMatrix) * normal).y);`);
+            shader.fragmentShader = 'uniform sampler2D wear; varying vec3 place; varying float level;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+                vec2 across = level > 0.6 ? place.xz : vec2(place.x + place.z, place.y);
+                float wide = texture2D(wear, across * 0.021).g, near = texture2D(wear, across * 0.12 + 0.3).g;
+                diffuseColor.rgb *= 0.8 + 0.4 * mix(wide, near, 0.45);
+                if (level < 0.5 && place.y > -0.5) diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 1.0, place.y + (near - 0.5) * 1.3));`)
+                .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (near - 0.5) * 0.45, 0.08, 1.0);');
+        };
+        coat.customProgramCacheKey = () => 'weather';
+        return coat;
+    }
+    // A copy that keeps its shader, which clone() leaves out
+    const copyOf = coat => Object.assign(coat.clone(), { onBeforeCompile: coat.onBeforeCompile, customProgramCacheKey: coat.customProgramCacheKey });
     // Where the windows are, as light at night or as smooth glass (green is rough, blue is metal).
     function windowMap(list, back, front) {
         const map = picture(256, 256, g => { g.fillStyle = back; g.fillRect(0, 0, 256, 256); g.fillStyle = front; for (const [x, y, w, h] of list) g.fillRect(x * 256, y * 256, w * 256, h * 256); });
@@ -378,7 +425,7 @@ const FlightScenery = (() => {
             const map = surface.draw(), list = panes, [rough, metal, depth] = FEEL[name] ?? [0.85, 0, 0.8];
             panes = null;
             made[name] = { map, rough, metal };
-            if (FINE && !surface.clear) made[name].normalMap = relief(map, depth);
+            if (FINE && !surface.clear) { made[name].normalMap = relief(map, depth); if (!list) made[name].shine = polish(map, rough, metal); }
             if (list) {
                 made[name].emissiveMap = windowMap(list, '#000', '#fff');
                 if (FINE) { const level = v => Math.round(v * 255), shine = made[name].shine = windowMap(list, `rgb(0,${level(rough)},${level(metal)})`, 'rgb(0,34,110)'); shine.encoding = THREE.LinearEncoding; }
@@ -386,7 +433,7 @@ const FlightScenery = (() => {
         }
         const { map, normalMap, emissiveMap, shine, rough, metal } = made[name];
         const coat = tinted[name + tint] = matte({ map, color: linear(tint), ...(surface.clear ? { transparent: true, depthWrite: false, side: THREE.DoubleSide } : {}),
-            ...(FINE ? { roughness: shine ? 1 : rough, metalness: shine ? 1 : metal, ...(normalMap ? { normalMap } : {}), ...(shine ? { roughnessMap: shine, metalnessMap: shine, envMapIntensity: 0.9 } : {}) } : {}),
+            ...(FINE ? { roughness: shine ? 1 : rough, metalness: shine ? 1 : metal, ...(normalMap ? { normalMap } : {}), ...(shine ? { roughnessMap: shine, metalnessMap: shine, envMapIntensity: emissiveMap || metal ? 0.9 : 0.6 } : {}) } : {}),
             ...(emissiveMap ? { emissiveMap, emissive: new THREE.Color(1, 1, 1) } : {}) });
         if (emissiveMap) {
             const [across, up] = GLOW[name];
@@ -402,7 +449,7 @@ const FlightScenery = (() => {
                     totalEmissiveRadiance = texture2D(emissiveMap, vUv).rgb * mix(vec3(1.0, 0.62, 0.27), vec3(0.85, 0.9, 1.0), step(0.86, fract(lot * 37.3))) * lamp * night * ${name === 'glass' ? '0.7' : '1.0'};`);
             };
             coat.customProgramCacheKey = () => 'windows' + name;
-        }
+        } else if (FINE && !surface.clear && !HOMELY.includes(name)) weather(coat);
         return coat;
     }
 
@@ -410,6 +457,14 @@ const FlightScenery = (() => {
     const repeats = (length, size, whole, fit) => fit ? 1 : whole ? Math.max(1, Math.round(length / size)) : length / size;
     let lot = 1;
     function boxOf(w, h, d, side, { tint, ends = side, endTint = tint, top = side, topTint = tint, shift = 0 } = {}) {
+        const least = Math.min(w, h, d), coats = [material(ends, endTint), material(top, topTint), material(side, tint)], single = coats[0] === coats[1] && coats[1] === coats[2];
+        if (FINE && least >= 0.25) {
+            lot = (lot * 5 + 3) % 64;
+            const looks = [ends, ends, top, top, side, side], spans = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+            const geometry = props.softBox(w, h, d, Math.min(0.06, least * 0.1), (face, across, up) => { const { size, whole, fitU, fitV } = SURFACES[looks[face]], [long, high] = spans[face]; return [across * repeats(long, size[0], whole, fitU) + shift + lot, up * repeats(high, size[1], whole, fitV)]; });
+            if (single) geometry.clearGroups();
+            return new THREE.Mesh(geometry, single ? coats[0] : coats);
+        }
         const geometry = new THREE.BoxGeometry(w, h, d), uv = geometry.attributes.uv;
         // Faces come in the order +x, -x, +y, -y, +z, -z with four corners each.
         const faces = [[ends, d, h], [ends, d, h], [top, w, d], [top, w, d], [side, w, h], [side, w, h]];
@@ -419,8 +474,7 @@ const FlightScenery = (() => {
         });
         lot = (lot * 5 + 3) % 64;      // whole pictures aside: the same wall, but other windows lit at night
         for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) + lot);
-        const coats = [material(ends, endTint), material(top, topTint), material(side, tint)];
-        if (coats[0] === coats[1] && coats[1] === coats[2]) return new THREE.Mesh(geometry, coats[0]);
+        if (single) return new THREE.Mesh(geometry, coats[0]);
         geometry.clearGroups();
         coats.forEach((_, i) => geometry.addGroup(i * 12, 12, i));
         return new THREE.Mesh(geometry, coats);
@@ -618,6 +672,7 @@ const FlightScenery = (() => {
     function dress(map, space, time = 'day') {
         FINE = !matchMedia('(pointer: coarse)').matches;
         const look = map.scene ? looksAt[time] ??= { ...PLACES.free, ...TIMES[time] } : PLACES[map.name], flora = look.flora ?? 1, inside = Boolean(map.ceiling), long = map.name === 'far', next = random(map.name.length * 97);
+        const yard = props.crew(space);
         const add = (mesh, x, y, z) => { mesh.position.set(x, y, z); mesh.receiveShadow = true; space.add(mesh); return mesh; };
         // Flat things are drawn in this order without depth, so that they never flicker, not even far away.
         let order = -9;
@@ -636,7 +691,7 @@ const FlightScenery = (() => {
         const sheet = (w, d, name, tint) => {
             const geometry = new THREE.PlaneGeometry(w, d), uv = geometry.attributes.uv, { size } = SURFACES[name];
             for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / size[0], uv.getY(i) * d / size[1]);
-            return [geometry, material(name, tint).clone()];
+            return [geometry, copyOf(material(name, tint))];
         };
         // Uneven patch with soft edges
         const patch = (w, d, color, x, z, turn = 0, strength = 0.85, seed = 0) => lay(new THREE.PlaneGeometry(w, d), matte({ transparent: true, map: picture(128, 128, g => {
@@ -680,7 +735,31 @@ const FlightScenery = (() => {
         const from = new THREE.Vector3(...aimed).normalize(), light = { from, inside, wideShadow, step: reach * 2 / grid };
         space.add(sun, sun.target);
 
-        const house = (x, z, w, d, floors, tint, turn = 0, roofed = true) => {
+        // Bands, bolts, a pipe and a valve on a tank or a silo; all of it closer than a hand to the wall
+        const fittings = (x, z, radius, height, y = 0, bands = 2.2) => {
+            if (!FINE) return;
+            const wide = radius > 2.4 ? 'wide' : '', ring = radius + 0.012;
+            yard.put(wide + 'flange', x, y, z, 0, '#ffffff', [radius, 1, radius]);
+            for (let at = y + bands; at < height - 0.4; at += bands) yard.put(wide + 'band', x, at, z, 0.7, '#ffffff', [ring, wide ? ring : 1, ring]);
+            const turn = 2.2, a = x + Math.sin(turn) * radius, b = z + Math.cos(turn) * radius;
+            if (y === 0) { yard.put('riser', a, 0, b, turn, '#ffffff', [1, height, 1]); yard.put('valve', a, 0.4, b, turn); }
+        };
+        // Power lines between poles, hanging a little
+        const lines = (poles, turn) => {
+            const points = [], c = Math.cos(turn), s = Math.sin(turn);
+            poles.forEach(([x, z], n) => {
+                yard.put('pole', x, 0, z, turn);
+                if (!n) return;
+                const [u, v] = poles[n - 1];
+                for (const y of [8.6, 7.8]) for (const off of [-0.95, -0.45, 0.45, 0.95]) for (let i = 0; i < 8; i++) for (const t of [i / 8, (i + 1) / 8]) points.push(u + (x - u) * t + off * c, y - Math.sin(t * Math.PI) * 0.9, v + (z - v) * t - off * s);
+            });
+            const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+            const mesh = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: linear('#2a2c30') })); mesh.frustumCulled = false; mesh.userData.mine = true; space.add(mesh);
+        };
+        const parked = (kind, list) => { const cars = details.fleet(space, kind, list.length); list.forEach(([x, z, turn, tint], i) => { cars.put(i, x, 0, z, turn); cars.paint(i, tint); }); cars.mesh.instanceMatrix.needsUpdate = true; };
+
+        // "bare" houses can be flown up to: they get nothing that sticks out.
+        const house = (x, z, w, d, floors, tint, turn = 0, roofed = true, bare = false) => {
             const group = new THREE.Group(), h = floors * 3;
             const walls = boxOf(w, h, d, 'plaster', { tint, top: 'roof', topTint: '#ffffff' }); walls.position.y = h / 2; group.add(walls);
             if (roofed) {
@@ -695,10 +774,22 @@ const FlightScenery = (() => {
             }
             group.rotation.y = turn;
             add(group, x, 0, z);
+            if (!FINE) return;
+            const c = Math.cos(turn), s = Math.sin(turn), put = (kind, a, y, b, side, color, size) => yard.put(kind, x + a * c + b * s, y, z - a * s + b * c, turn + side, color, size);
+            for (const [long, deep, side] of [[w, d / 2, 0], [w, d / 2, Math.PI], [d, w / 2, Math.PI / 2], [d, w / 2, -Math.PI / 2]]) {
+                const count = Math.max(1, Math.round(long / 3)), p = Math.cos(side), q = Math.sin(side), door = !bare && side === 0 ? Math.floor(count / 2) : -1;
+                for (let i = 0; i < count; i++) for (let floor = 0; floor < floors; floor++) {
+                    const off = -long / 2 + (i + 0.5) * long / count;
+                    if (i === door && floor === 0) put('porch', off * p + deep * q, 0, -off * q + deep * p, side, ['#5a3b2a', '#33553f', '#2f4a63', '#7a2f28'][Math.floor(w * 7) % 4]);
+                    else put('sill', off * p + deep * q, floor * 3 + 0.78, -off * q + deep * p, side, undefined, [Math.min(1, long / count / 3), 1, 1]);
+                }
+            }
+            for (const s2 of [-1, 1]) { put('pipe', (w / 2 - 0.2) * s2, 0, d / 2, 0, undefined, [1, h, 1]); if (roofed) put('gutter', 0, h - 0.02, s2 * (d / 2 + 0.5), 0, undefined, [w + 0.8, 1, 1]); }
+            if (roofed && !bare) { put('stack', w * 0.27, h + d * 0.1, -d * 0.14, 0); if (floors > 1) put('aerial', -w * 0.3, h + d * 0.33, 0, 0.6); }
         };
 
-        if (inside) { home(); join(space, false); return { dome, sun, light }; }
-        if (map.scene) { country2(); join(space); return { dome, sun, light, live: liveWorld() }; }
+        if (inside) { home(); yard.done(); join(space, false); return { dome, sun, light }; }
+        if (map.scene) { country2(); yard.done(); join(space); return { dome, sun, light, live: liveWorld() }; }
         const wide = long ? 2400 : 1000, middle = long ? 400 : 0;
         lay(...sheet(wide, wide, map.name === 'tricks' ? 'asphalt' : map.name === 'arena' ? 'paving' : 'grass'), 0, middle);
 
@@ -723,6 +814,7 @@ const FlightScenery = (() => {
         else if (map.name === 'tricks') works();
         else if (long) valley();
         else court();
+        yard.done();
         join(space);
         if (FINE) {
             const { crowns, coats } = details.treeKit(), bark = new THREE.CylinderGeometry(0.014, 0.026, 0.72, 8, 1, true), at = new THREE.Object3D(), tone = new THREE.Color(); bark.translate(0, 0.34, 0);
@@ -751,7 +843,7 @@ const FlightScenery = (() => {
         function country2() {
             const { heights, N, CELL, EDGE, houses, trees: woods, lamps, cars, fields, streets, roads, bridge, noise: rough, river } = map.scene;
             // Land in pieces, so that what is behind the camera costs nothing
-            const land = material('land').clone(); land.vertexColors = true;
+            const land = copyOf(material('land')); land.vertexColors = true;
             const tones = Object.fromEntries(Object.entries({ grass: '#6f7f42', dry: '#868a4c', wood: '#4d5c31', rock: '#8a8272', sand: '#b7a67c', mud: '#6b6650' }).map(([name, hex]) => [name, linear(hex)]));
             const tone = new THREE.Color(), PIECE = 25, H = (i, j) => heights[Math.max(0, Math.min(N - 1, j)) * N + Math.max(0, Math.min(N - 1, i))];
             for (let pj = 0; pj < N - 1; pj += PIECE) for (let pi = 0; pi < N - 1; pi += PIECE) {
@@ -777,7 +869,7 @@ const FlightScenery = (() => {
             const layers = new Map();
             const cover = (w, d, name, tint, x, z, layer, turn = 0) => {
                 const [geometry] = sheet(w, d, name), id = name + tint + layer;
-                if (!layers.has(id)) { const coat = material(name, tint).clone(); Object.assign(coat, { polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer * 6 }); layers.set(id, coat); }
+                if (!layers.has(id)) { const coat = copyOf(material(name, tint)); Object.assign(coat, { polygonOffset: true, polygonOffsetFactor: -layer, polygonOffsetUnits: -layer * 6 }); layers.set(id, coat); }
                 const mesh = new THREE.Mesh(geometry, layers.get(id)); mesh.rotation.set(-Math.PI / 2, 0, turn); add(mesh, x, 0.012 * layer, z);
             };
             cover(362, 362, 'paving', '#ffffff', -305, 265, 1); cover(300, 350, 'asphalt', '#d8d2c8', 545, 245, 1); cover(100, 90, 'paving', '#e0d3bb', -47, -440, 1); cover(34, 24, 'concrete', '#ffffff', -34, 17, 1); cover(10, 10, 'concrete', '#ffffff', 0, 0, 1);
@@ -821,13 +913,17 @@ const FlightScenery = (() => {
             };
             for (const { x, z, w, d, y, height, kind, tint, face } of map.boxes) {
                 if (kind === 'house' || kind === 'car') { if (kind === 'house' && y === 0) { contact(x, z, w, d); cast(square(x, z, w, d), 0, height + d * 0.2); } continue; }
+                if (FINE && (kind === 'container' || kind === 'containerside')) { yard.can({ x, z, w, d, y, height }, PAINTS[tint % 6], (x + z) % 2 > 1); if (y === 0) cast(square(x, z, w, d), y, height); continue; }
+                if (kind === 'prop') continue;
+                if (kind === 'barrier') { const long = Math.max(w, d); yard.put('barrier', x, y, z, w > d ? Math.PI / 2 : 0, '#ffffff', [Math.min(w, d) / 0.6, (height - y) / 0.86, long / 2.4]); continue; }
                 const [name, options] = looks[kind](tint, face);
                 if (kind === 'pipe' && FINE) { const pipe = tubeOf(w > d ? d / 2 : w / 2, Math.max(w, d), 'steel', { tint: options.tint, sides: 16 }); if (w > d) pipe.rotation.z = Math.PI / 2; else pipe.rotation.x = Math.PI / 2; add(pipe, x, (y + height) / 2, z); }
                 else add(boxOf(w, height - y, d, name, options), x, (y + height) / 2, z);
                 if (y === 0 && Math.min(w, d) > 6 && height > 3) contact(x, z, w, d);
                 if (y >= 0 && (height - y > 2 || w * d > 20) && (x < bridge - 80 || x > bridge + 80 || Math.abs(z - 90) > 20) && map.ground(x, z) === 0) cast(square(x, z, w, d), y, height);
             }
-            houses.forEach(({ x, z, w, d, floors, tint }) => house(x, z, w, d, floors, WALLS[tint]));
+            for (const { x, z, prop, turn = 0, tint } of [...map.boxes, ...map.pillars]) if (prop) yard.put(prop, x, 0, z, turn, tint);
+            houses.forEach(({ x, z, w, d, floors, tint }) => house(x, z, w, d, floors, WALLS[tint], 0, true, true));
             // Clock faces
             const face = matte({ map: picture(128, 128, g => {
                 g.fillStyle = '#3b342c'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#f6f1e4'; g.beginPath(); g.arc(64, 64, 57, 0, TURN); g.fill(); g.strokeStyle = '#2a2622'; g.lineCap = 'round';
@@ -839,12 +935,14 @@ const FlightScenery = (() => {
             // Round things
             const sticks = [], hoops = [], stick = (x, y, z, r, high, color) => sticks.push([x, y, z, r, high, color]), hoop = (x, y, z, r, high, color) => hoops.push([x, y, z, r, high, color]);
             for (const { x, z, radius, height, y = 0, kind } of map.pillars) {
-                if (kind === 'tree') continue;
+                if (kind === 'tree' || kind === 'prop') continue;
                 const base = kind === 'post' ? -9 : y || Math.min(0, map.ground(x, z)) || map.ground(x, z), high = height - base, middle2 = (height + base) / 2;
                 if (kind === 'lamp') continue;
                 if (kind === 'signal') { stick(x, middle2, z, radius, high, '#3f464b'); continue; }
                 if (kind === 'mast') { stick(x, middle2, z, 0.16, high, '#8b9298'); for (const s of [-1, 1]) for (const q of [-1, 1]) stick(x + s * 0.5, height - 0.3, z + q * 0.4, 0.28, 0.3, '#e9e4d2'); stick(x, height - 0.5, z, 0.9, 0.08, '#5a6167'); continue; }
                 if (kind === 'leg' || kind === 'post') { stick(x, middle2, z, radius, high, kind === 'post' ? '#6d6252' : '#8b9298'); continue; }
+                if (FINE && kind === 'drum') { yard.put('drum', x, base, z, x, ['#4f7f94', '#b5502f', '#c79a35', '#4d7a52'][Math.floor(Math.abs(x * 3 + z)) % 4], [radius / 0.302, high / 0.905, radius / 0.302]); continue; }
+                if (['tank', 'silo', 'water', 'stripes'].includes(kind)) fittings(x, z, radius, height, base, kind === 'stripes' ? 8 : 2.6);
                 const [side, tint, top] = { chimney: ['brick', '#ffffff', 'soot'], stripes: ['steel', '#f0efea', 'steel'], tank: ['steel', '#e4e3db', 'steel'], silo: ['metal', '#ffffff', 'metal'], water: ['steel', '#cfe0e6', 'steel'], lighthouse: ['steel', '#f4f2ea', 'steel'], drum: ['steel', '#4f7f94', 'steel'], hay: ['land', '#d3b45e', 'land'], bin: ['steel', '#3f5a4c', 'steel'], spool: ['planks', '#d8b98e', 'planks'] }[kind] ?? ['concrete', '#ffffff', 'concrete'];
                 add(tubeOf(radius, high, side, { tint, top }), x, middle2, z);
                 if (kind === 'stripes' || kind === 'lighthouse') for (let at = base + 6; at < height - 2; at += 8) hoop(x, at, z, radius + 0.012, 4, '#c2402c');
@@ -971,17 +1069,38 @@ const FlightScenery = (() => {
             lay(new THREE.RingGeometry(map.field, map.field + 0.35, 128), paintOf('#efece0'), 0, 0);
             map.blocks.forEach(({ x, z, w, d, height }, i) => {
                 const tint = ['#b5502f', '#2f6a8f', '#4d7a52', '#c79a35', '#8a8f94'][i % 5], along = w > d;
-                add(boxOf(w, height, d, along ? 'container' : 'doors', { tint, ends: along ? 'doors' : 'container', top: 'container' }), x, height / 2, z);
+                if (FINE) yard.can({ x, z, w, d, height }, tint, i % 2 === 1);
+                else add(boxOf(w, height, d, along ? 'container' : 'doors', { tint, ends: along ? 'doors' : 'container', top: 'container' }), x, height / 2, z);
                 shadow(square(x, z, w, d), height); mark(x, height, z, 0.8);
             });
-            map.pillars.forEach(({ x, z, radius, height }) => { add(tubeOf(radius, height, 'metal'), x, height / 2, z); shadow(round(x, z, radius), height); mark(x, height, z); });
+            map.pillars.forEach(({ x, z, radius, height }) => { add(tubeOf(radius, height, 'metal'), x, height / 2, z); shadow(round(x, z, radius), height); mark(x, height, z); fittings(x, z, radius, height, 0, 1.75); });
+            for (const { x, z } of map.posts) yard.put('flange', x, 0, z, 0, '#ffffff', [0.3, 0.8, 0.3]);
+            paddock();
             for (let i = 0; i < 620; i++) {
                 const turn = next() * TURN, far = 92 + next() ** 1.4 * 170, x = Math.cos(turn) * far, z = Math.sin(turn) * far;
-                if (Math.abs(z + 96) < 9 || Math.abs(turn - 0.9) < 0.22 && far < 150) continue;
+                if (Math.abs(z + 96) < 9 || Math.abs(z + 103) < 5 || Math.abs(turn - 0.9) < 0.22 && far < 150 || Math.abs(x) < 38 && z > 80 && z < 116) continue;
                 plant(x, z); if (i % 3 === 0) bushes.push([x * 0.97, z * 0.97, 4 + next() * 3, 2 + next() * 1.6, next() * 3, 0.8 + next() * 0.3]);
             }
             for (let i = 0; i < 9; i++) { const turn = 0.72 + i % 5 * 0.09, far = 100 + Math.floor(i / 5) * 24 + next() * 8; house(Math.cos(turn) * far, Math.sin(turn) * far, 9 + next() * 4, 7, 2, ['#f4e6cf', '#e8d6bd', '#efe9e0', '#d9c3a8'][i % 4], turn + next()); }
             grassTufts(6500, () => { const turn = next() * TURN, far = Math.sqrt(next()) * 84; return [Math.cos(turn) * far, Math.sin(turn) * far]; });
+        }
+        // Behind the edge of the field: race tents, tables, vans, flags and a line of power poles along the road.
+        function paddock() {
+            patch(78, 30, '#8d7857', 0, 97, 0, 0.75, 7);
+            const TINTS = ['#6a3fc0', '#e9e6dc', '#d8541f', '#2f6a8f'];
+            [-26, -19.5, -13, 13, 19.5, 26].forEach((x, i) => {
+                yard.put('tent', x, 0, 92, 0, TINTS[i % 4]); yard.put('table', x, 0, 91.2, 0); yard.put('table', x + 0.9, 0, 93.1, Math.PI / 2);
+                for (const off of [-0.6, 0.35]) yard.put('chair', x + off, 0, 92.3, 2.9 + off, TINTS[(i + 2) % 4]);
+                if (i % 2) yard.put('crate', x - 0.9, 0, 93, 0.2);
+            });
+            yard.put('generator', -32, 0, 93, 0.2, '#e0a92e'); yard.put('generator', 32.5, 0, 94, -0.1, '#e0a92e');
+            for (const x of [-34, 34]) { yard.put('flood', x, 0, 88, Math.PI); yard.put('bin', x * 0.93, 0, 89.5, 0, '#3f5a4c'); }
+            for (let i = 0; i < 22; i++) if (Math.abs(i - 10.5) > 2) yard.put('barrier', (i - 10.5) * 3.1, 0, 86.5, Math.PI / 2);
+            for (let i = 0; i < 9; i++) yard.put('tyres', -5 + i * 0.86 + (i > 4 ? 3 : 0), 0, 86.6, i);
+            for (let i = 0; i < 7; i++) yard.put('cone', -7 + i * 2.3, 0, 89 + i % 2 * 0.4, i);
+            for (let i = 0; i < 30; i++) { const turn = i / 30 * TURN, x = Math.cos(turn) * 84.5, z = Math.sin(turn) * 84.5; if (Math.abs(z + 96) > 8 && z < 82) yard.put('flag', x, 0, z, -turn + 0.4, TINTS[i % 3 === 1 ? 1 : i % 3]); }
+            parked('van', [[-24, 101, 0.1, 0], [-10, 102, -0.08, 1], [9, 101, Math.PI, 2], [27, 102, 0.05, 3]]); parked('car', [[-31, 101, 0.1, 1], [-17, 102, Math.PI, 0], [-4, 101.5, 0, 3], [2, 101, 0.1, 6], [16, 101.5, Math.PI, 5], [21, 102, 0, 2], [33, 101, 0.06, 4]]);
+            lines(Array.from({ length: 13 }, (_, i) => [-240 + i * 40, -103]), Math.PI / 2);
         }
         function grassTufts(count, where) {
             if (FINE && ['open', 'far'].includes(map.name)) return;      // blades grow around the aircraft instead
@@ -1007,7 +1126,9 @@ const FlightScenery = (() => {
                 const pole = radius < 0.8;
                 add(tubeOf(radius, height, pole ? 'concrete' : 'rust', { tint: pole ? '#d5cfc6' : '#ffffff', top: 'rust' }), x, height / 2, z);
                 shadow(round(x, z, radius), height); if (!pole) mark(x, height, z);
+                fittings(x, z, radius, pole ? 0.5 : height, 0, 1.6);
             });
+            scrap();
             const hall = (x, z, w, d, h, turn, name = 'works', tint = '#ffffff') => { const mesh = add(boxOf(w, h, d, name, { tint, top: 'roof', topTint: '#ffffff' }), x, h / 2, z); mesh.rotation.y = turn; };
             hall(0, 74, 70, 20, 13.6, 0, 'brickworks', '#f2e4da'); hall(-66, 34, 44, 18, 10.2, Math.PI / 2 + 0.05, 'brickworks'); hall(70, 26, 56, 20, 17, Math.PI / 2, 'works', '#d9b9a2'); hall(-60, -40, 30, 16, 6.8, 0.6); hall(56, -56, 34, 18, 10.2, -0.7, 'brickworks', '#e8d2c6'); hall(-6, -76, 48, 16, 10.2, 0.04, 'works', '#cfd3d6');
             for (const [x, z, h, r] of [[-34, 84, 34, 1.8], [30, 92, 42, 2.2], [-78, 66, 26, 1.5]]) add(tubeOf(r, h, 'brick', { top: 'roof' }), x, h / 2, z);
@@ -1015,6 +1136,27 @@ const FlightScenery = (() => {
             for (let i = 0; i < 60; i++) { const turn = next() * TURN, far = 100 + next() * 60; plant(Math.cos(turn) * far, Math.sin(turn) * far); }
             for (let i = 0; i < 46; i++) { const turn = next() * TURN, far = 52 + next() * 5; bushes.push([Math.cos(turn) * far, Math.sin(turn) * far, 2 + next() * 2, 1 + next(), next() * 3, 0.8 + next() * 0.2]); }
             grassTufts(900, () => { const turn = next() * TURN, far = Math.sqrt(next()) * 52, cell = v => Math.round(v / 6) * 6 + (next() - 0.5) * 0.5; return [cell(Math.cos(turn) * far), Math.sin(turn) * far]; });
+        }
+        // Rain that stayed, and what an old factory leaves behind its fence
+        function scrap() {
+            for (const [x, z] of [[-5, -10], [14, -6], [-16, -2], [6, 24], [-20, 28], [26, 22]]) yard.put(x % 2 ? 'manhole' : 'drain', x, 0, z, x);
+            if (FINE) {
+                const wet = picture(512, 512, g => { const image = g.createImageData(512, 512); for (let j = 0, k = 0; j < 512; j++) for (let i = 0; i < 512; i++, k += 4) { const deep = noise(i / 2 + 40, j / 2 + 9) * 0.8 + noise(i * 2, j * 2) * 0.2; image.data.set([24, 23, 26, 255 * Math.max(0, Math.min(1, (0.37 - deep) * 11)) * 0.93], k); } g.putImageData(image, 0, 0); });
+                wet.repeat.set(3, 3);
+                lay(new THREE.PlaneGeometry(150, 150), matte({ map: wet, transparent: true, roughness: 0.05, metalness: 0.1, envMapIntensity: 1.25 }), 0, 0);
+            }
+            const TINTS = ['#b5502f', '#2f6a8f', '#4d7a52', '#c79a35', '#8a8f94'], round2 = (turn, far) => [Math.sin(turn) * far, Math.cos(turn) * far];
+            [[-0.75, 54], [-0.62, 55], [0.66, 55], [1.9, 55], [-1.75, 54], [2.6, 56], [-2.5, 55]].forEach(([turn, far], i) => { const [x, z] = round2(turn, far), can = { x, z, w: i % 2 ? 6.1 : 2.44, d: i % 2 ? 2.44 : 6.1, height: 2.6 }; yard.can(can, TINTS[i % 5], i % 3 === 0); if (i % 3 === 1) yard.can({ ...can, y: 2.6, height: 5.2 }, TINTS[(i + 2) % 5]); shadow(square(x, z, can.w, can.d), can.height); });
+            for (let i = 0; i < 40; i++) { const turn = -0.42 + i * 0.022; if (Math.abs(turn) < 0.05) continue; const [x, z] = round2(turn, 50.5); if (i % 3 === 0) yard.put('barrier', x, 0, z, turn + Math.PI / 2); }
+            for (let i = 0; i < 26; i++) {      // small heaps: drums, pallets, crates and tyres
+                const turn = i / 26 * TURN + next() * 0.12, [x, z] = round2(turn, 50.5 + next() * 3), kind = ['drum', 'pallets', 'crate', 'tyres', 'dumpster'][i % 5];
+                yard.put(kind, x, 0, z, next() * 6, TINTS[i % 5]);
+                if (i % 5 < 4) for (let k = 0; k < 3; k++) yard.put(kind, x + (next() - 0.5) * 3.6, 0, z + (next() - 0.5) * 3, next() * 6, TINTS[(i + k) % 5], 0.96 + next() * 0.08);
+            }
+            for (const turn of [0.5, -0.5, 2.3, -2.3]) { const [x, z] = round2(turn, 51); yard.put('flood', x, 0, z, turn + Math.PI); }
+            yard.put('generator', -8, 0, 53, 0.1, '#e0a92e');
+            // On the hall behind: roof machines, boxes and lights on the wall
+            for (let i = 0; i < 8; i++) { yard.put(i % 3 ? 'vent' : 'cooler', -29 + i * 8.2, 13.6, 68 + i % 2 * 5, i, '#ffffff', 1.5); if (i % 2) yard.put('panel', -31 + i * 8, 1.5, 64, Math.PI); yard.put('lampbox', -27 + i * 8, 4.2, 64, Math.PI, '#ffffff', 1.4); yard.put('pipe', -34.4 + i * 9.8, 0, 64, Math.PI, '#ffffff', [2, 13.6, 2]); }
         }
         // Sprayed words, on both sides of the walls
         function graffiti() {
@@ -1055,8 +1197,12 @@ const FlightScenery = (() => {
                 const tint = ['#f4e4cb', '#e9d3b8', '#eeeae2', '#cfd8dc', '#dfb99a'][i % 5];
                 add(boxOf(w, height, d, i % 4 === 3 ? 'works' : 'plaster', { tint, top: 'roof', topTint: '#ffffff' }), x, height / 2, z);
                 shadow(square(x, z, w, d), height); mark(x, height, z, 0.8);
+                if (FINE) for (const s of [-1, 1]) { yard.put('pipe', x + s * (w / 2 - 0.2), 0, z + d / 2, 0, '#ffffff', [1, height, 1]); yard.put('lampbox', x, Math.min(2.5, height - 0.3), z + s * d / 2, s < 0 ? Math.PI : 0); }
             });
             towers();
+            for (const s of [-1, 1]) lines(Array.from({ length: 24 }, (_, i) => [s * 81, -60 + i * 42]), 0);
+            for (let i = 0; i < 26; i++) yard.put(i % 3 ? 'drain' : 'manhole', i % 3 ? 3.6 : 1.4, 0.004, 14 + i * 32, i % 3 ? Math.PI / 2 : 0);
+            for (const s of [-1, 1]) for (let i = 0; i < 12; i++) yard.put('barrier', s * 4 * (0.2 + i % 6 * 0.62), 0, i < 6 ? 868 : -53, Math.PI / 2);
             for (let i = 0; i < 1000; i++) {
                 const side = next() < 0.5 ? -1 : 1, x = side * (88 + next() ** 1.7 * 190), z = -110 + next() * 1100;
                 if ([118, 306, 498, 694].some(road => Math.abs(road - z) < 8)) continue;
@@ -1093,6 +1239,7 @@ const FlightScenery = (() => {
                     for (let at = 1.5; at < height; at += 2.4) hoop(x, at, z, radius + 0.03, 0.1, '#6d747a');
                     hoop(x, 0.25, z, radius + 0.06, 0.5, '#8e877c');
                 }
+                if (kind !== 'chimney') fittings(x, z, radius, height, y, kind === 'water' ? 1.3 : 3);
                 ladders.push([x, (kind === 'water' ? y + height : height) / 2, z - radius - 0.07, 0.5, kind === 'water' ? height - y : height]);
                 if (y) shadow(round(x, z, radius), height, 0.03, y); else shadow(round(x, z, radius), height);
                 mark(x, height, z);
@@ -1124,14 +1271,32 @@ const FlightScenery = (() => {
             }
             map.blocks.forEach(({ x, z, w, d, height }) => { add(boxOf(w, height, d, 'brick', { top: 'concrete' }), x, height / 2, z); shadow(square(x, z, w, d), height, 0.05); mark(x, height, z, 0.8); });
             map.pillars.forEach(({ x, z, radius, height }) => { add(tubeOf(radius, height, 'concrete', { top: 'concrete' }), x, height / 2, z); shadow(round(x, z, radius), height, 0.05); mark(x, height, z, Math.min(0.72, radius * 0.8)); });
+            sidelines();
             const tints = ['#f0dfc6', '#d9b79b', '#e7e4dd', '#c4d0d6', '#e5c9a4', '#d6d9cc'];
             for (let i = 0; i < 44; i++) {
                 const ring = i < 20 ? 0 : 1, n = ring ? i - 20 : i, side = n % 4, along = (Math.floor(n / 4) - (ring ? 2.5 : 2)) * (ring ? 22 : 17), far = ring ? 84 : 60, floors = (ring ? 5 : 2) + Math.floor(next() * (ring ? 6 : 4));
                 const [x, z] = [[along, far], [far, along], [along, -far], [-far, along]][side], w = 13 + next() * 3;
-                if (ring) add(boxOf(w + 4, floors * 3.4, w, 'works', { tint: tints[i % 6], top: 'roof', topTint: '#ffffff' }), x, floors * 1.7, z);
+                if (ring) add(boxOf(w + 4, floors * 3.4, w, 'works', { tint: tints[i % 6], top: 'roof', topTint: '#ffffff' }), x, floors * 1.7, z), [[-4, -3], [3, 2], [5, -4], [-3, 4]].forEach(([a, b], k) => yard.put(k % 2 ? 'cooler' : 'vent', x + a, floors * 3.4, z + b, k, '#ffffff', 1.4));
                 else house(x, z, w, 12, floors, tints[i % 6], side * Math.PI / 2, floors < 4);
             }
             for (let i = 0; i < 40; i++) { const side = i % 4, along = (Math.floor(i / 4) - 4.5) * 9 + next() * 3, far = 33 + next() * 5, [x, z] = [[along, far], [far, along], [along, -far], [-far, along]][side]; plant(x, z, 0.62); }
+        }
+
+        // Beside the court: hoops, benches, bins, bicycles, lamps, and cars in the streets around it
+        function sidelines() {
+            const TINTS = ['#a82a1c', '#1f4f77', '#d8a02c', '#3d5a45', '#e8e6df'];
+            yard.put('hoop', 0, 0, -22.4, 0); yard.put('hoop', 0, 0, 22.4, Math.PI);
+            for (const s of [-1, 1]) {
+                for (const z of [-14, -9, 7, 12]) yard.put('bench', s * 23.6, 0, z, -s * Math.PI / 2);
+                for (const x of [-16, -8, 8, 16]) yard.put('bench', x, 0, s * 23.6, s > 0 ? Math.PI : 0);
+                for (const z of [-11.5, 9.5]) yard.put('bin', s * 23.7, 0, z, 0, '#3f5a4c');
+                for (const z of [-1, 1]) yard.put('flood', s * 24.2, 0, z * 24.2, Math.atan2(-s, -z));
+            }
+            for (const x of [-20.5, 20.5]) { yard.put('rack', x, 0, 23.4, 0); for (const [k, off] of [-0.82, -0.27, 0.27, 0.82].entries()) if ((k + (x > 0)) % 3) yard.put('bike', x + off, 0, 23.4, k % 2 ? 0 : Math.PI, TINTS[(k + (x > 0 ? 2 : 0)) % 5]); }
+            for (let i = 0; i < 14; i++) yard.put('bollard', -39 + i * 6, 0, -42.6, 0, '#33383c');
+            for (let i = 0; i < 6; i++) { yard.put('manhole', -30 + i * 14, 0.004, -46.5); yard.put('drain', -26 + i * 13, 0.004, -43.8); }
+            parked('car', [[-30, -44.8, 1.57, 0], [-18, -44.8, 1.57, 1], [-6, -44.7, 1.57, 3], [7, -44.8, 1.57, 5], [24, -44.8, 1.57, 6], [36, -44.8, 1.57, 2], [-14, -51.2, -1.57, 4], [12, -51.2, -1.57, 7], [-44.8, -20, 0, 2], [-44.8, -8, 0, 6], [-44.8, 12, 0, 0], [-44.8, 26, 0, 1], [-51.2, 3, Math.PI, 3]]);
+            parked('van', [[-24, -51.2, -1.57, 1], [30, -51.2, -1.57, 2], [-51.2, 18, Math.PI, 0]]);
         }
 
         // Three rooms of a home.
@@ -1173,8 +1338,12 @@ const FlightScenery = (() => {
             for (const [x, z, turn] of WINDOWS) {
                 const pane = add(new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.4), view), x, 1.75, z); pane.rotation.y = turn;
                 const sill = add(new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.05, 0.1), frame), x, 1.03, z); sill.rotation.y = turn;
+                yard.put('radiator', x, 0.02, z, turn);
                 if (Math.abs(z) > 5) lay(new THREE.PlaneGeometry(1.9, 2.4), light, x - 0.5, z - Math.sign(z) * 1.9, 0.14);
             }
+            for (const [x, z, turn] of [[-0.55, -4.9, 0.2], [0.6, -3.1, 1.7]]) yard.put('books', x, 1.4, z, turn);
+            for (const [x, z] of [[0.5, -4.6], [-0.45, -3.6]]) yard.put('plate', x, 1.4, z, x);
+            yard.put('books', -8.45, 0.7, 5.35, 0.5);
             // Curtains hang close to the wall, beside each window.
             const fold = new THREE.PlaneGeometry(0.44, 2.5, 22, 1), wave = fold.attributes.position;
             for (let i = 0; i < wave.count; i++) wave.setZ(i, Math.sin(wave.getX(i) * 62) * 0.022);

@@ -683,6 +683,8 @@ const TestFlight = (() => {
         scene.add(group);
         group.position.copy(position);
         group.rotation.copy(rotation);
+        gearUp = false; gearAt = 0;
+        poseGear(0); poseGimbal();
         if (rotorOverlay && overlay !== undefined) rotorOverlay.visible = overlay;
         renderer.setPixelRatio(ratio);
         soften(THREE.VSMShadowMap, shadows);
@@ -1167,10 +1169,32 @@ const TestFlight = (() => {
     function closed() { if (phase === 'closed') return; phase = 'closed'; giveBack(); pausePage(false); }
 
     // ----- Drawing -----
+    // The landing gear folds up once the aircraft is on its way and comes down again for a landing, sooner when
+    // it sinks fast. Low and fast, as over the paint field, it stays up. The camera stays level.
+    const GEAR_TIME = 1.3;      // seconds from down to up
+    let gearUp = false, gearAt = 0;
+    function wantsGearUp(up, { landed, v }, room) {
+        const pace = Math.hypot(v[0], v[2]), sink = Math.max(0, -v[1]), near = 0.9 + 1.4 * sink;
+        if (landed || room < 0.25 || sink > 0.3 && room < sink * 0.9) return false;
+        if (up) return room > near || pace > 2;
+        return room > near + 0.25 || pace > 3;
+    }
+    function moveGear(dt) {
+        const room = state.p[1] - FlightSim.surfaceUnder(state.p, state.p[1], map, state.time) - craft.stands;
+        gearUp = phase === 'flying' ? wantsGearUp(gearUp, state, room) : gearUp && phase !== 'countdown' && !state.landed;
+        // It hurries when the ground comes sooner than that, so that the feet touch first.
+        const left = Math.max(0.05, room / Math.max(0.01, -state.v[1]) - 0.15);
+        gearAt = Math.min(1, Math.max(0, gearAt + (gearUp ? dt / GEAR_TIME : -dt * Math.max(1 / GEAR_TIME, state.landed ? 0 : gearAt / left))));
+        poseGear(gearAt * gearAt * (3 - 2 * gearAt));
+        const nose = FlightSim.noseOf(state.q);
+        poseGimbal(world.body.quaternion, Math.atan2(nose[0], nose[2]));
+    }
+
     function draw(dt) {
         const { body, camera: view, sun, spot } = world, [x, y, z] = state.p;
         body.position.set(x, y, z);
         body.quaternion.set(...state.q);
+        moveGear(dt);
         propAngle += phase === 'crashed' ? 0 : 0.25 + 0.5 * Math.min(1, state.throttle * 2);
         rotatePropellers();
         FlightScenery.followSun(world, x, y, z);

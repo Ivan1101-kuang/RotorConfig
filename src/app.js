@@ -9,8 +9,8 @@ const PRESETS = {
     cine7s:      { model:'procedural:longrange7', diameter:'7', blades:2, use:'巡航', size:'7',   batS:'6', prop:'4.5', kv:1300, mA:45.1, esc:55, cap:3000, c:80,  ri:2,  eff:3.2, w:1100, fc:'6' },
     tiny35:      { model:'procedural:tiny35', diameter:'3.5', blades:3, use:'室內', size:'3.5', batS:'4', prop:'2.5', kv:3000, mA:30.1, esc:40, cap:850, c:180, ri:4, eff:3.6, w:280,  fc:'4' },
     // The hexacopters share the Long Range card. EMAX E3 3115 and T-Motor MN501-S; the weights add up their 3D Builds parts.
-    hexa10:      { model:'procedural:hexa10', diameter:'10', blades:2, use:'任務', size:'10', batS:'6', prop:'4.5', arm:290, kv:900, mA:77, esc:60, cap:8000, c:40, ri:1, eff:3.3, w:4350, fc:'6' },
-    hexa15:      { model:'procedural:hexa15', diameter:'15', blades:2, use:'任務', size:'15', batS:'12', prop:'5.0', arm:435, kv:240, mA:25, esc:60, cap:10000, c:30, ri:1, eff:4.7, w:9550, fc:'12' },
+    hexa10:      { model:'procedural:hexa10', diameter:'10', blades:2, use:'任務', size:'10', batS:'6', prop:'4.5', arm:290, kv:900, mA:77, esc:60, cap:8000, c:40, ri:1, eff:3.3, w:4280, fc:'6' },
+    hexa15:      { model:'procedural:hexa15', diameter:'15', blades:2, use:'任務', size:'15', batS:'12', prop:'5.0', arm:435, kv:240, mA:25, esc:60, cap:10000, c:30, ri:1, eff:4.7, w:9420, fc:'12' },
 };
 const stockArm = ({ size, arm }) => arm ?? Math.round(Number(size) * 22);
 
@@ -2442,11 +2442,13 @@ const KITS = {
     // Six equal arms, 60 degrees apart. The feet reach far below the plates. Between the clamps and the ESC
     // the tubes can be longer; `stretch` says where, and `tape` how far the sleeves move along.
     hexa10: { label: '10 吋 HEXA', mount: 19, adjustable: true, hexa: true, size: 10, amps: 77, motorX: 290, motorZ: 0, seat: 25, blade: 25.1, top: 163, feet: 217,
-        stretch: [4.2, 7], tape: 0.35, stage: 1.6, lift: 6, fold: { pivot: 154, height: 232, tube: 8, sleeve: 20, pad: 19.2 }, head: [101.5, 66, 1],
+        stretch: [4.2, 7], tape: 0.35, stage: 1.6, lift: 6, fold: { pivot: 154, height: 232, tube: 8, sleeve: 20, pad: 19.2 }, head: [101.5, 66, 1], gimbal: [-62, -118],
+        gear: { motor: [50, -14.6], pin: [58.489, -13.966], ear: [84.13, -10.542], pivot: [80, -26] },
         capacity: 8000, cells: 6, pack: [173, 62, 54], packBase: 60, packMid: 10.5, packLength: [115, 245], packWidth: [46, 66], packRoom: 85,
         labelSize: [44, 22], labelMid: 5, labelColor: '#a874ff', labelInk: '#15171a', propColor: 0x59626c },
     hexa15: { label: '15 吋 HEXA', mount: 25, wideMount: 30, adjustable: true, hexa: true, size: 15, amps: 25, motorX: 435, motorZ: 0, seat: 35, blade: 32.3, top: 180, feet: 310,
-        stretch: [6.2, 11], tape: 0.64, stage: 2.5, lift: 8.6, fold: { pivot: 206, height: 330.5, tube: 12.5, sleeve: 26, pad: 29 }, head: [155, 87, 1.35],
+        stretch: [6.2, 11], tape: 0.64, stage: 2.5, lift: 8.6, fold: { pivot: 206, height: 330.5, tube: 12.5, sleeve: 26, pad: 29 }, head: [155, 87, 1.35], gimbal: [-82.667, -157.333],
+        gear: { motor: [76.786, -20.857], pin: [88.912, -19.951], ear: [125.543, -15.06], pivot: [119.643, -37.143] },
         capacity: 10000, cells: 12, pack: [182, 115, 67], packBase: 71, packMid: 14, packLength: [130, 290], packWidth: [85, 116], packRoom: 91,
         labelSize: [66, 33], labelMid: 6, labelColor: '#a874ff', labelInk: '#15171a', propColor: 0x3a3f46 }
 };
@@ -2493,7 +2495,7 @@ function hexaLayout(armMm, diameter) {
         gap: [share, 1 - share].map(t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]) };
 }
 
-const KIT_BODY_PARTS = { TOP_PLATE: '機身上板', FPV_CAM: '相機與鏡頭', ACTION_CAM: '運動相機', ANTENNA: '天線', GPS: 'GPS', GIMBAL: '雲台相機', LEGS: '腳架', COVER: '機身上蓋' };
+const KIT_BODY_PARTS = { TOP_PLATE: '機身上板', FPV_CAM: '相機與鏡頭', ACTION_CAM: '運動相機', ANTENNA: '天線', GPS: 'GPS', GIMBAL: '雲台相機', LEGS: '腳架' };
 let kitParts = null;
 
 function kitMaterial(name) {
@@ -2648,7 +2650,7 @@ function buildKitBattery(capacity, cells) {
     group.userData.bodyPart = '電池組';
     const pack = kitPart('PACK');
     pack.name = 'BATTERY';
-    // Lengthwise, the rear face stays by the connector. A hexacopter's cover closes the front, so a longer
+    // Lengthwise, the rear face stays by the connector. A hexacopter's battery stops close the front, so a longer
     // pack reaches out at the back instead. Crosswise, the pack stays centred.
     const rearward = kit.hexa ? Math.max(0, longer) : 0;
     reshapePart(pack, kit.packAcross
@@ -2665,7 +2667,7 @@ function buildKitBattery(capacity, cells) {
     const label = createPackLabel(capacity, cells);
     // On top of the pack, clear of the straps.
     const scale = Math.min(1, width / packW);
-    label.position.set(Math.min((kit.labelSide || 0) * MM, length / 2 - (kit.labelSize[0] * scale / 2 + 1) * MM), packBase + height + 0.006, -kit.labelMid * MM);
+    label.position.set(Math.min((kit.labelSide || 0) * MM, length / 2 - (kit.labelSize[0] * scale / 2 + 1) * MM), packBase + height + (kit.hexa ? 0.022 : 0.006), -kit.labelMid * MM);
     label.scale.setScalar(scale);
     group.add(pack, straps, leads, label);
     bakeSkyOcclusion(group, 0.1, kitHeight(kit.top));
@@ -2700,7 +2702,7 @@ const STOCK_HEAD = /^(glass|plastic):#(0d0e10|3d2170|15171a|1b1d20|2b2e33|9455f5
 function fitCameraHead(gimbal, kind) {
     const head = CAMERA_HEADS[kind];
     if (!head) return;
-    const sources = kitParts.getObjectByName('GIMBAL'), stock = [];
+    const sources = kitParts.getObjectByName('GIMBAL_HEAD'), stock = [];
     sources.traverse(source => { if (source.isMesh) stock.push(STOCK_HEAD.test(source.material.name)); });
     gimbal.children.filter((_, i) => stock[i]).forEach(mesh => { gimbal.remove(mesh); disposeMesh(mesh); });
     const group = new THREE.Group(), add = solidAdder(group), [y, z, scale] = currentKit().head, [width, height] = head.size;
@@ -2794,25 +2796,76 @@ function renderFold() {
     $('foldNote').textContent = `收折約 ${Math.round(folded / 10)} cm，展開 ${Math.round(open / 10)} cm，不含槳。收折前要先拆下螺旋槳。`;
 }
 
-// One box per 15 mm of a part from front to back. The cover tapers, so a single box around it would reach
-// into blades that pass well clear of its nose.
-function sliceBoxes(part, step = 15 * MM) {
-    const slices = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), point = new THREE.Vector3();
-    part.traverse(({ isMesh, geometry }) => {
-        if (!isMesh) return;
-        const { index, attributes: { position } } = geometry;
-        for (let i = 0; i < index.count; i++) {
-            a.fromBufferAttribute(position, index.getX(i));
-            b.fromBufferAttribute(position, index.getX(i % 3 === 2 ? i - 2 : i + 1));
-            const pieces = Math.ceil(Math.abs(a.z - b.z) / step * 2) + 1;
-            for (let k = 0; k <= pieces; k++) {
-                const slice = Math.floor(point.lerpVectors(a, b, k / pieces).z / step);
-                if (!slices.has(slice)) slices.set(slice, new THREE.Box3());
-                slices.get(slice).expandByPoint(point);
-            }
-        }
+// A part that turns about a pin: `pin` is in the page's own coordinates.
+function onPin(name, pin, ...parts) {
+    const turning = new THREE.Group(), shifted = new THREE.Group();
+    turning.name = name;
+    turning.position.copy(pin);
+    shifted.position.copy(pin).negate();
+    shifted.add(...parts);
+    turning.add(shifted);
+    return turning;
+}
+
+// The hexacopters' landing gear and gimbal move in the test flight, about the pins of the 3D design.
+// On the ground and in the viewer the gear stands down.
+let gearParts = null, gimbalParts = null;
+const GEAR_TURN = 172.6 * Math.PI / 180;        // the crank, from down and locked to up
+function addMovingParts(kit) {
+    gearParts = gimbalParts = null;
+    if (!kit.gear || !kitParts.getObjectByName('LEG_SWING_R')) return;
+    const legs = droneGroup.getObjectByName('LEGS'), gimbal = droneGroup.getObjectByName('GIMBAL');
+    gearParts = [['R', 1], ['L', -1]].map(([side, sign]) => {
+        const pin = ([x, z]) => new THREE.Vector3(sign * x * MM, kitHeight(z), 0);
+        const [crank, link, swing] = [['CRANK', 'motor'], ['LINK', 'pin'], ['SWING', 'pivot']]
+            .map(([part, at]) => onPin(`GEAR_${part}_${side}`, pin(kit.gear[at]), kitPart(`LEG_${part}_${side}`)));
+        legs.add(crank, link, swing);
+        return { sign, crank, link, swing, gear: kit.gear };
     });
-    return [...slices.values()];
+    const [front, height] = kit.gimbal, middle = new THREE.Vector3(0, kitHeight(height), -front * MM);
+    const camera = kitPart('GIMBAL_HEAD');
+    fitCameraHead(camera, camera3);
+    const head = onPin('GIMBAL_PITCH', middle, camera), roll = onPin('GIMBAL_TILT', middle, kitPart('GIMBAL_ROLL'), head);
+    const yaw = onPin('GIMBAL_TURN', middle, kitPart('GIMBAL_YAW'), roll);
+    gimbal.add(yaw);
+    // The stock camera is modelled looking 15 degrees down, the other heads straight ahead.
+    gimbalParts = { yaw, roll, head, rest: camera3 === 'single' ? 15 * Math.PI / 180 : 0 };
+}
+
+// Where the linkage stands when the crank has made this share of its way: 0 is down, 1 is up.
+function gearAngles({ motor, pin, ear, pivot }, share) {
+    const angle = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]), reach = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const crank = share * GEAR_TURN, at = angle(motor, pin) + crank, arm = reach(motor, pin);
+    const hand = [motor[0] + arm * Math.cos(at), motor[1] + arm * Math.sin(at)];
+    const r = reach(pivot, ear), d = reach(pivot, hand), rod = reach(pin, ear);
+    const lean = angle(pivot, hand) - Math.acos(THREE.MathUtils.clamp((r * r + d * d - rod * rod) / (2 * r * d), -1, 1));
+    const end = [pivot[0] + r * Math.cos(lean), pivot[1] + r * Math.sin(lean)];
+    const short = turn => Math.atan2(Math.sin(turn), Math.cos(turn));
+    return { crank, hand, swing: short(lean - angle(pivot, ear)), link: short(angle(hand, end) - angle(pin, ear)) };
+}
+function poseGear(share) {
+    for (const { sign, crank, link, swing, gear } of gearParts ?? []) {
+        const pose = gearAngles(gear, share);
+        crank.rotation.z = sign * pose.crank;
+        swing.rotation.z = sign * pose.swing;
+        link.rotation.z = sign * pose.link;
+        link.position.set(sign * pose.hand[0] * MM, kitHeight(pose.hand[1]), 0);
+    }
+}
+
+// Turns the gimbal against the lean of the airframe, so that the camera looks level along `heading`.
+// Past its reach, as in a flip, it goes back to the middle. Without an attitude it is at rest.
+function poseGimbal(attitude, heading = 0) {
+    if (!gimbalParts) return;
+    const { yaw, roll, head, rest } = gimbalParts, turn = new THREE.Euler(0, 0, 0, 'YZX');
+    if (attitude) {
+        const up = 1 - 2 * (attitude.x ** 2 + attitude.z ** 2), share = THREE.MathUtils.smoothstep(up, 0.2, 0.5);
+        turn.setFromQuaternion(attitude.clone().invert().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading)));
+        turn.set(turn.x * share - rest, turn.y * share, turn.z * share);
+    }
+    yaw.rotation.y = turn.y;
+    roll.rotation.z = turn.z;
+    head.rotation.x = turn.x;
 }
 
 function buildProceduralDrone(size) {
@@ -2834,11 +2887,11 @@ function buildProceduralDrone(size) {
         const part = kitPart(name);
         const label = KIT_BODY_PARTS[name] || (name.startsWith('STANDOFF') ? '機身支柱' : null);
         if (label) part.userData.bodyPart = label;
-        if (name === 'GIMBAL') fitCameraHead(part, camera3);
         if (name === 'ESC_STACK' || name === 'FC_STACK') fcNodes.push(part);
         droneGroup.add(part);
     }
 
+    addMovingParts(kit);
     const joint = folding ? kit.fold : null;
     foldArms = [];
     const arms = corners.map(([cx, cz], i) => {
@@ -2921,8 +2974,7 @@ function buildProceduralDrone(size) {
     bodyParts = [];
     droneGroup.children.forEach(node => {
         if (!node.userData.bodyPart) return;
-        const boxes = node.name === 'COVER' ? sliceBoxes(node) : [new THREE.Box3().setFromObject(node)];
-        for (const box of boxes) bodyParts.push({ name: node.userData.bodyPart, node, ...box });
+        bodyParts.push({ name: node.userData.bodyPart, node, ...new THREE.Box3().setFromObject(node) });
     });
     buildBatteryGroup = buildKitBattery;
     syncBatteryGeometry();
